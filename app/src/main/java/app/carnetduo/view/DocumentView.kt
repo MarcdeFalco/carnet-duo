@@ -380,7 +380,12 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                 }
             }
             Mode.ERASE -> ws.removeStrokes(isPdf, strokePage, ArrayList(erased))
-            Mode.SNIP -> if (!cancel) ws.makeSnip(strokePage, snipRect())
+            Mode.SNIP -> if (!cancel) {
+                val idx = ev.findPointerIndex(stylusId)
+                if (idx >= 0) snip1 = toPage(strokePage, ev.getX(idx), ev.getY(idx))
+                android.util.Log.i("CarnetDuo", "capture page=$strokePage rect=${snipRect()}")
+                ws.makeSnip(strokePage, snipRect())
+            }
             Mode.MOVE, Mode.RESIZE -> moveImg?.let { ws.moveImage(it, moveFrom) }
             null -> {}
         }
