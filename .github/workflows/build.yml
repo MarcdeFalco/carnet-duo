@@ -40,7 +40,8 @@ jobs:
 
       - name: Empreinte de la clé de signature
         run: |
-          FP=$(keytool -printcert -jarfile CarnetDuo.apk | grep -m1 "SHA256:" | sed 's/.*SHA256: //')
+          AS=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)apksigner
+          FP=$($AS verify --print-certs CarnetDuo.apk | grep -m1 "SHA-256 digest" | sed 's/.*: //')
           echo "SIGN_FP=$FP" >> "$GITHUB_ENV"
           echo "Clé : $FP"
 
