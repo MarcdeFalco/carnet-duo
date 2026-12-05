@@ -26,24 +26,30 @@ import app.carnetduo.data.Notebook
 import app.carnetduo.data.PAGE_W
 import app.carnetduo.data.Paper
 import app.carnetduo.data.Pen
+import app.carnetduo.data.Shape
+import app.carnetduo.data.ShapeKind
 import app.carnetduo.data.Store
 import app.carnetduo.data.makeBrush
 import java.util.UUID
 import java.util.concurrent.Executors
 
-enum class Tool { PEN, HIGHLIGHTER, ERASER, SNIP, SELECT }
+enum class Tool { PEN, HIGHLIGHTER, SHAPE, ERASER, SNIP, SELECT }
 
 val PEN_COLORS = intArrayOf(0xFF1B1F3B.toInt(), 0xFF2457C5.toInt(), 0xFFC62F2F.toInt(), 0xFF1D8A4C.toInt(), 0xFF8A3FC4.toInt())
 val HL_COLORS = intArrayOf(0x80FFE14D.toInt(), 0x807EE08A.toInt(), 0x807CC8FF.toInt(), 0x80FF9CCF.toInt(), 0x80FFB35C.toInt())
-val PEN_SIZES = floatArrayOf(2.6f, 4.2f, 7f)
-val HL_SIZES = floatArrayOf(14f, 22f, 32f)
+val PEN_SIZES = floatArrayOf(1.4f, 2.2f, 3.2f, 4.5f, 6.5f, 9f, 13f)
+val HL_SIZES = floatArrayOf(8f, 12f, 16f, 22f, 30f, 40f, 52f)
 
 /** État d'un cahier ouvert : outils, annuler/rétablir, sauvegarde, captures. */
 class Workspace(val context: Context, val store: Store, val nb: Notebook) {
     var tool by mutableStateOf(Tool.PEN)
     var penColor by mutableIntStateOf(0)
     var hlColor by mutableIntStateOf(0)
-    var width by mutableIntStateOf(1)
+    var width by mutableIntStateOf(2)
+    var shapeKind by mutableStateOf(ShapeKind.ARROW)
+    var dashed by mutableStateOf(false)
+    var selectedShape by mutableStateOf<Pair<Int, Shape>?>(null)
+    var draftPoly by mutableStateOf<Pair<Int, Shape>?>(null)
     var canUndo by mutableStateOf(false)
     var canRedo by mutableStateOf(false)
     var selected by mutableStateOf<Pair<Int, NoteImage>?>(null)
@@ -98,12 +104,81 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
     }
 
     fun selectTool(t: Tool) {
+        finishPolygon()
         tool = t
         if (t != Tool.SELECT) select(null)
+        if (t != Tool.SELECT && t != Tool.SHAPE) selectShape(null)
         if (t == Tool.SNIP) message = "Encadre au stylet une zone du PDF : elle sera copiée dans tes notes avec un lien vers la page."
     }
 
-    fun select(sel: Pair<Int, NoteImage>?) { selected = sel; notesView.invalidatePages() }
+    fun select(sel: Pair<Int, NoteImage>?) {
+        selected = sel
+        if (sel != null) selectedShape = null
+        notesView.invalidatePages()
+    }
+
+    // ------------------------------------------------------------ formes
+    fun shapeColor() = PEN_COLORS[penColor]
+    fun shapeWidth() = PEN_SIZES[width]
+
+    fun selectShape(sel: Pair<Int, Shape>?) {
+        selectedShape = sel
+        if (sel != null) selected = null
+        notesView.invalidatePages()
+    }
+
+    fun addShape(page: Int, sh: Shape) {
+        val list = nb.pages[page].shapes
+        list.add(sh)
+        push(Act(undo = { list.remove(sh); if (selectedShape?.second === sh) selectedShape = null }, redo = { list.add(sh) }))
+        if (page == nb.pages.lastIndex) addNotePage()
+        notesView.invalidatePages()
+    }
+
+    fun removeShapes(page: Int, removed: List<Pair<Shape, Int>>) {
+        if (removed.isEmpty()) return
+        val list = nb.pages[page].shapes
+        push(Act(
+            undo = { removed.sortedBy { it.second }.forEach { (s0, i) -> list.add(i.coerceAtMost(list.size), s0) } },
+            redo = { removed.forEach { list.remove(it.first) } },
+        ))
+    }
+
+    /** Enregistre une modification de forme (points avant / après) pour annuler. */
+    fun shapeEdited(sh: Shape, before: List<FloatArray>) {
+        val after = sh.copyPts()
+        if (before.size == after.size && before.indices.all { before[it].contentEquals(after[it]) }) return
+        push(Act(undo = { sh.setPts(before) }, redo = { sh.setPts(after) }))
+    }
+
+    private fun styleChanged(sh: Shape, color: Int, w: Float, dash: Boolean) {
+        val c0 = sh.color; val w0 = sh.width; val d0 = sh.dashed
+        if (c0 == color && w0 == w && d0 == dash) return
+        sh.color = color; sh.width = w; sh.dashed = dash
+        push(Act(undo = { sh.color = c0; sh.width = w0; sh.dashed = d0 }, redo = { sh.color = color; sh.width = w; sh.dashed = dash }))
+        notesView.invalidatePages()
+    }
+
+    fun setPenColorIdx(i: Int) {
+        penColor = i
+        selectedShape?.second?.let { styleChanged(it, PEN_COLORS[i], it.width, it.dashed) }
+    }
+    fun setWidthIdx(i: Int) {
+        width = i
+        selectedShape?.second?.let { styleChanged(it, it.color, PEN_SIZES[i], it.dashed) }
+    }
+    fun toggleDashed() {
+        dashed = !dashed
+        selectedShape?.second?.let { styleChanged(it, it.color, it.width, dashed) }
+    }
+
+    /** Termine le polygone en cours (au moins 3 sommets), sinon l'abandonne. */
+    fun finishPolygon() {
+        val (page, sh) = draftPoly ?: return
+        draftPoly = null
+        if (sh.pts.size >= 3) addShape(page, sh)
+        notesView.invalidatePages()
+    }
 
     fun setLayoutMode(l: Layout) {
         layout = if (!hasPdf) Layout.NOTES else l
@@ -218,6 +293,16 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
     }
 
     fun deleteSelected() {
+        selectedShape?.let { (page, sh) ->
+            val list = nb.pages[page].shapes
+            val i = list.indexOf(sh)
+            if (i >= 0) {
+                list.removeAt(i)
+                push(Act(undo = { list.add(i.coerceAtMost(list.size), sh) }, redo = { list.remove(sh) }))
+            }
+            selectShape(null)
+            return
+        }
         val (page, img) = selected ?: return
         val imgs = nb.pages[page].images
         val i = imgs.indexOf(img)
@@ -257,6 +342,7 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
         val m = Matrix().apply { setScale(k, k) }
         p.strokes.filter { it.pen == Pen.HIGHLIGHTER }.forEach { renderer.draw(c, it.stroke, m) }
         p.strokes.filter { it.pen == Pen.PEN }.forEach { renderer.draw(c, it.stroke, m) }
+        p.shapes.forEach { drawShape(c, it, m) }
     }
 
     // ------------------------------------------------------------ sauvegarde

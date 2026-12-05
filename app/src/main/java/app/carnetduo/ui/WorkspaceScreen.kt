@@ -54,6 +54,7 @@ import app.carnetduo.Accent
 import app.carnetduo.InkBlue
 import app.carnetduo.data.Layout
 import app.carnetduo.data.Paper
+import app.carnetduo.data.ShapeKind
 import app.carnetduo.data.Store
 import app.carnetduo.view.HL_COLORS
 import app.carnetduo.view.PEN_COLORS
@@ -139,6 +140,22 @@ private fun Toolbar(ws: Workspace, onBack: () -> Unit) {
             Sep()
             Btn("✎", on = ws.tool == Tool.PEN, big = true) { ws.selectTool(Tool.PEN) }
             Btn("▬", on = ws.tool == Tool.HIGHLIGHTER, big = true) { ws.selectTool(Tool.HIGHLIGHTER) }
+            Box {
+                var shapesMenu by remember { mutableStateOf(false) }
+                Btn(ws.shapeKind.glyph + " ▾", on = ws.tool == Tool.SHAPE, big = true) {
+                    if (ws.tool == Tool.SHAPE) shapesMenu = true else ws.selectTool(Tool.SHAPE)
+                }
+                DropdownMenu(expanded = shapesMenu, onDismissRequest = { shapesMenu = false }) {
+                    ShapeKind.entries.forEach { k ->
+                        DropdownMenuItem(
+                            text = { Text("${k.glyph}   ${k.label}" + if (k == ShapeKind.POLYGON) " (touche chaque sommet)" else "") },
+                            onClick = { ws.finishPolygon(); ws.shapeKind = k; shapesMenu = false },
+                        )
+                    }
+                    HorizontalDivider()
+                    DropdownMenuItem(text = { Text((if (ws.dashed) "✓ " else "    ") + "Pointillés") }, onClick = { ws.toggleDashed(); shapesMenu = false })
+                }
+            }
             Btn("⌫", on = ws.tool == Tool.ERASER, big = true) { ws.selectTool(Tool.ERASER) }
             if (ws.hasPdf) Btn("⬚", on = ws.tool == Tool.SNIP, big = true) { ws.selectTool(Tool.SNIP) }
             Btn("✥", on = ws.tool == Tool.SELECT, big = true) { ws.selectTool(Tool.SELECT) }
@@ -152,21 +169,27 @@ private fun Toolbar(ws: Workspace, onBack: () -> Unit) {
                         .border(if (on) 3.dp else 1.dp, if (on) InkBlue else Color(0xFFD3CFC5), CircleShape)
                         .padding(4.dp).background(Color(c or 0xFF000000.toInt()), CircleShape)
                         .clickable {
-                            if (hl) ws.hlColor = i else { ws.penColor = i; if (ws.tool != Tool.PEN) ws.selectTool(Tool.PEN) }
+                            if (hl) ws.hlColor = i
+                            else {
+                                ws.setPenColorIdx(i)
+                                if (ws.tool != Tool.PEN && ws.tool != Tool.SHAPE && ws.selectedShape == null) ws.selectTool(Tool.PEN)
+                            }
                         },
                 )
             }
             Sep()
-            listOf(3, 6, 10).forEachIndexed { i, h ->
+            listOf(2, 3, 4, 6, 8, 11, 14).forEachIndexed { i, h ->
                 Box(
-                    Modifier.size(40.dp).background(if (ws.width == i) InkBlue else Color.Transparent, RoundedCornerShape(10.dp)).clickable { ws.width = i },
+                    Modifier.size(36.dp).background(if (ws.width == i) InkBlue else Color.Transparent, RoundedCornerShape(10.dp)).clickable { ws.setWidthIdx(i) },
                     contentAlignment = Alignment.Center,
-                ) { Box(Modifier.size(20.dp, h.dp).background(if (ws.width == i) Color.White else InkBlue, RoundedCornerShape(5.dp))) }
+                ) { Box(Modifier.size(h.dp).background(if (ws.width == i) Color.White else InkBlue, CircleShape)) }
             }
             Sep()
             Btn("↶", enabled = ws.canUndo, big = true) { ws.undo() }
             Btn("↷", enabled = ws.canRedo, big = true) { ws.redo() }
             if (ws.selected != null) Button(onClick = { ws.deleteSelected() }) { Text("Supprimer la capture") }
+            if (ws.selectedShape != null) Button(onClick = { ws.deleteSelected() }) { Text("Supprimer la forme") }
+            if (ws.draftPoly != null) Button(onClick = { ws.finishPolygon() }) { Text("Terminer le polygone") }
             if (ws.hasPdf) {
                 Sep()
                 Btn("PDF", on = ws.layout == Layout.PDF) { ws.setLayoutMode(Layout.PDF) }

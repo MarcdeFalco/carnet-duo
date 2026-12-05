@@ -101,8 +101,55 @@ class NoteImage(val id: String, var x: Float, var y: Float, var w: Float, var h:
     }
 }
 
-class NotePage(var paper: Paper, val strokes: MutableList<InkItem> = mutableListOf(), val images: MutableList<NoteImage> = mutableListOf()) {
-    val isEmpty get() = strokes.isEmpty() && images.isEmpty()
+class NotePage(
+    var paper: Paper,
+    val strokes: MutableList<InkItem> = mutableListOf(),
+    val images: MutableList<NoteImage> = mutableListOf(),
+    val shapes: MutableList<Shape> = mutableListOf(),
+) {
+    val isEmpty get() = strokes.isEmpty() && images.isEmpty() && shapes.isEmpty()
+}
+
+/** Formes vectorielles modifiables (schémas). */
+enum class ShapeKind(val label: String, val glyph: String) {
+    LINE("Segment", "╱"), ARROW("Flèche", "→"), DOUBLE_ARROW("Double flèche", "↔"),
+    RECT("Rectangle", "▭"), ELLIPSE("Ellipse / cercle", "◯"), POLYGON("Polygone", "⬠"), SPRING("Ressort", "⌇"),
+}
+
+class Shape(
+    val kind: ShapeKind,
+    val pts: MutableList<FloatArray>,
+    var color: Int,
+    var width: Float,
+    var dashed: Boolean = false,
+) {
+    fun copyPts(): List<FloatArray> = pts.map { it.copyOf() }
+    fun setPts(src: List<FloatArray>) { pts.clear(); src.forEach { pts.add(it.copyOf()) } }
+
+    /** Pour rectangle/ellipse : pts[0] = coin haut-gauche, pts[1] = coin bas-droit. */
+    fun normalize() {
+        if (kind == ShapeKind.RECT || kind == ShapeKind.ELLIPSE) {
+            val a = pts[0]; val b = pts[1]
+            val x0 = minOf(a[0], b[0]); val x1 = maxOf(a[0], b[0])
+            val y0 = minOf(a[1], b[1]); val y1 = maxOf(a[1], b[1])
+            a[0] = x0; a[1] = y0; b[0] = x1; b[1] = y1
+        }
+    }
+
+    fun toJson(): JSONObject {
+        val a = JSONArray()
+        for (p in pts) { a.put(p[0].toDouble()); a.put(p[1].toDouble()) }
+        return JSONObject().put("kind", kind.name).put("pts", a).put("color", color)
+            .put("width", width.toDouble()).put("dashed", dashed)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): Shape {
+            val a = o.getJSONArray("pts")
+            val pts = MutableList(a.length() / 2) { floatArrayOf(a.getDouble(2 * it).toFloat(), a.getDouble(2 * it + 1).toFloat()) }
+            return Shape(ShapeKind.valueOf(o.getString("kind")), pts, o.getInt("color"), o.getDouble("width").toFloat(), o.optBoolean("dashed"))
+        }
+    }
 }
 
 enum class Paper(val label: String) { GRID("Quadrillage 5 mm"), SEYES("Seyès"), LINES("Lignes"), DOTS("Pointillés"), BLANK("Blanc") }
@@ -142,7 +189,8 @@ class Notebook(val meta: NotebookMeta, val pages: MutableList<NotePage>, val pdf
         for (p in pages) {
             pa.put(JSONObject().put("paper", p.paper.name)
                 .put("strokes", JSONArray().apply { p.strokes.forEach { put(it.toJson()) } })
-                .put("images", JSONArray().apply { p.images.forEach { put(it.toJson()) } }))
+                .put("images", JSONArray().apply { p.images.forEach { put(it.toJson()) } })
+                .put("shapes", JSONArray().apply { p.shapes.forEach { put(it.toJson()) } }))
         }
         val an = JSONObject()
         for ((k, v) in pdfAnnots) if (v.isNotEmpty()) an.put(k.toString(), JSONArray().apply { v.forEach { put(it.toJson()) } })
@@ -157,10 +205,12 @@ class Notebook(val meta: NotebookMeta, val pages: MutableList<NotePage>, val pdf
             for (i in 0 until pa.length()) {
                 val p = pa.getJSONObject(i)
                 val sa = p.getJSONArray("strokes"); val ia = p.getJSONArray("images")
+                val ha = p.optJSONArray("shapes") ?: JSONArray()
                 pages += NotePage(
                     Paper.valueOf(p.optString("paper", "GRID")),
                     MutableList(sa.length()) { InkItem.fromJson(sa.getJSONObject(it)) },
                     MutableList(ia.length()) { NoteImage.fromJson(ia.getJSONObject(it)) },
+                    MutableList(ha.length()) { Shape.fromJson(ha.getJSONObject(it)) },
                 )
             }
             if (pages.isEmpty()) pages += NotePage(meta.paper)

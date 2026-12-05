@@ -38,6 +38,12 @@ jobs:
       - name: Renommer l'APK
         run: cp app/build/outputs/apk/release/app-release.apk CarnetDuo.apk
 
+      - name: Empreinte de la clé de signature
+        run: |
+          FP=$(keytool -printcert -jarfile CarnetDuo.apk | grep -m1 "SHA256:" | sed 's/.*SHA256: //')
+          echo "SIGN_FP=$FP" >> "$GITHUB_ENV"
+          echo "Clé : $FP"
+
       - uses: actions/upload-artifact@v4
         with:
           name: CarnetDuo-apk
@@ -49,4 +55,4 @@ jobs:
         run: |
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest CarnetDuo.apk --title "Carnet Duo (build ${{ github.run_number }})" \
-            --notes "APK à installer sur la tablette. Build ${{ github.run_number }}, commit ${GITHUB_SHA::7}." --latest
+            --notes "APK à installer sur la tablette. Build ${{ github.run_number }}, commit ${GITHUB_SHA::7}. Signature SHA-256 : ${SIGN_FP}. Clé stable : ${{ secrets.CARNET_KEYSTORE_B64 != '' }}." --latest

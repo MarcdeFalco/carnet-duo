@@ -23,6 +23,8 @@ import app.carnetduo.data.NOTE_ASPECT
 import app.carnetduo.data.NoteImage
 import app.carnetduo.data.PAGE_W
 import app.carnetduo.data.Pen
+import app.carnetduo.data.Shape
+import app.carnetduo.data.ShapeKind
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -163,6 +165,7 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
         style = Paint.Style.STROKE; color = 0xFFE0703A.toInt(); strokeWidth = 4f; pathEffect = DashPathEffect(floatArrayOf(14f, 10f), 0f)
     }
     private val handle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE0703A.toInt() }
+    private val handleRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() }
     private val badgeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE0703A.toInt() }
     private val badgeText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textSize = 26f }
     private val numText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF6F7685.toInt(); textSize = 24f; textAlign = Paint.Align.RIGHT }
@@ -224,6 +227,24 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                 }
             }
             drawStrokes(c, i, r, page.strokes)
+            val m = pageMatrix(i)
+            c.save(); c.clipRect(r)
+            for (shp in page.shapes) drawShape(c, shp, m)
+            if (newShape != null && strokePage == i) drawShape(c, newShape!!, m)
+            if (holdShape != null && strokePage == i) drawShape(c, holdShape!!, m, 0xFFE0703A.toInt())
+            ws.draftPoly?.let { (pg, d) ->
+                if (pg == i) {
+                    drawShape(c, d, m)
+                    for (h in d.pts) { val q = floatArrayOf(h[0], h[1]); m.mapPoints(q); c.drawCircle(q[0], q[1], 9f, handle) }
+                }
+            }
+            ws.selectedShape?.let { (pg, sh) ->
+                if (pg == i) for (h in handles(sh)) {
+                    val q = floatArrayOf(h[0], h[1]); m.mapPoints(q)
+                    c.drawCircle(q[0], q[1], 15f, handleRing); c.drawCircle(q[0], q[1], 11f, handle)
+                }
+            }
+            c.restore()
         }
 
         private fun drawStrokes(c: Canvas, i: Int, r: RectF, list: List<InkItem>) {
@@ -238,7 +259,42 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
     }
 
     // ================================================================ entrées
-    private enum class Mode { INK, ERASE, SNIP, MOVE, RESIZE }
+    private enum class Mode { INK, ERASE, SNIP, MOVE, RESIZE, SHAPE_NEW, SHAPE_MOVE, SHAPE_HANDLE }
+    private var newShape: Shape? = null
+    private var holdShape: Shape? = null
+    private var editShape: Shape? = null
+    private var editBefore: List<FloatArray> = emptyList()
+    private var editHandle = -1
+    private val erasedShapes = ArrayList<Pair<Shape, Int>>()
+    private var holdAnchor = floatArrayOf(0f, 0f)
+    private val holdCheck = Runnable {
+        if (mode == Mode.INK && !isPdf && strokePen == Pen.PEN && holdShape == null) {
+            holdShape = recognize(poly.toFloatArray(), ws.shapeColor(), ws.shapeWidth())
+            if (holdShape != null) { performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); invalidatePages() }
+        }
+    }
+
+    /** Tolérance de sélection en unités de page (~ 28 px à l'écran). */
+    private fun tol() = 28f / scale()
+
+    /** Gère un appui stylet sur une forme existante (poignée, déplacement). Renvoie true si traité. */
+    private fun grabShape(page: Int, p: FloatArray): Boolean {
+        if (isPdf) return false
+        val sel = ws.selectedShape
+        if (sel != null && sel.first == page) {
+            val hs = handles(sel.second)
+            val hi = hs.indices.minByOrNull { hypot(hs[it][0] - p[0], hs[it][1] - p[1]) }
+            if (hi != null && hypot(hs[hi][0] - p[0], hs[hi][1] - p[1]) < tol()) {
+                mode = Mode.SHAPE_HANDLE; editShape = sel.second; editHandle = hi
+                editBefore = sel.second.copyPts(); moveStart = p
+                return true
+            }
+        }
+        val hit = ws.nb.pages[page].shapes.lastOrNull { hitShape(it, p[0], p[1], tol() * 0.6f) } ?: return false
+        ws.selectShape(page to hit)
+        mode = Mode.SHAPE_MOVE; editShape = hit; editBefore = hit.copyPts(); moveStart = p
+        return true
+    }
     private var mode: Mode? = null
     private var stylusId = -1
     private var strokeId: InProgressStrokeId? = null
@@ -309,17 +365,39 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                 val toWorld = Matrix().also { pageMatrix(page).invert(it) }
                 strokeId = inProgress.startStroke(ev, stylusId, ws.brushFor(strokePen), toWorld, Matrix())
                 poly.clear(); poly.add(p[0]); poly.add(p[1])
+                holdAnchor = p; holdShape = null
+                if (!isPdf && strokePen == Pen.PEN) postDelayed(holdCheck, 550)
             }
-            Tool.ERASER -> { mode = Mode.ERASE; erased.clear(); eraseAt(page, p[0], p[1]) }
+            Tool.ERASER -> { mode = Mode.ERASE; erased.clear(); erasedShapes.clear(); eraseAt(page, p[0], p[1]) }
+            Tool.SHAPE -> {
+                if (isPdf) { ws.message = "Les formes se dessinent dans les notes."; stylusId = -1; return }
+                if (ws.draftPoly == null && grabShape(page, p)) return
+                ws.selectShape(null)
+                if (ws.shapeKind == ShapeKind.POLYGON) {
+                    val d = ws.draftPoly
+                    if (d == null || d.first != page) {
+                        ws.finishPolygon()
+                        ws.draftPoly = page to Shape(ShapeKind.POLYGON, mutableListOf(p.copyOf()), ws.shapeColor(), ws.shapeWidth(), ws.dashed)
+                    } else {
+                        val first = d.second.pts[0]
+                        if (d.second.pts.size >= 3 && hypot(first[0] - p[0], first[1] - p[1]) < tol()) ws.finishPolygon()
+                        else d.second.pts.add(p.copyOf())
+                    }
+                    invalidatePages(); stylusId = -1; return
+                }
+                mode = Mode.SHAPE_NEW
+                newShape = Shape(ws.shapeKind, mutableListOf(p.copyOf(), p.copyOf()), ws.shapeColor(), ws.shapeWidth(), ws.dashed)
+            }
             Tool.SNIP -> {
                 if (!isPdf) { ws.message = "La capture se fait sur le PDF."; stylusId = -1; return }
                 mode = Mode.SNIP; snip0 = p; snip1 = p.copyOf()
             }
             Tool.SELECT -> {
                 if (isPdf) { stylusId = -1; return }
+                if (grabShape(page, p)) return
                 val img = ws.nb.pages[page].images.lastOrNull { it.contains(p[0], p[1]) }
                     ?: ws.nb.pages[page].images.lastOrNull { hypot(p[0] - (it.x + it.w), p[1] - (it.y + it.h)) < 30f }
-                if (img == null) { ws.select(null); stylusId = -1; return }
+                if (img == null) { ws.select(null); ws.selectShape(null); stylusId = -1; return }
                 ws.select(page to img)
                 val corner = hypot(p[0] - (img.x + img.w), p[1] - (img.y + img.h)) < 40f
                 mode = if (corner) Mode.RESIZE else Mode.MOVE
@@ -342,6 +420,12 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                     val p = toPage(strokePage, x, y)
                     val n = poly.size
                     if (hypot(p[0] - poly[n - 2], p[1] - poly[n - 1]) > 2f) { poly.add(p[0]); poly.add(p[1]) }
+                    if (hypot(p[0] - holdAnchor[0], p[1] - holdAnchor[1]) > 6f / scale() + 3f) {
+                        holdAnchor = p
+                        removeCallbacks(holdCheck)
+                        if (holdShape != null) { holdShape = null; invalidatePages() }
+                        if (!isPdf && strokePen == Pen.PEN) postDelayed(holdCheck, 550)
+                    }
                 }
             }
             Mode.ERASE -> {
@@ -353,6 +437,26 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                 }
             }
             Mode.SNIP -> { snip1 = toPage(strokePage, ev.getX(idx), ev.getY(idx)); invalidatePages() }
+            Mode.SHAPE_NEW -> {
+                val p = toPage(strokePage, ev.getX(idx), ev.getY(idx))
+                val sh = newShape ?: return
+                sh.pts[1][0] = p[0]; sh.pts[1][1] = p[1]
+                invalidatePages()
+            }
+            Mode.SHAPE_MOVE -> {
+                val sh = editShape ?: return
+                val p = toPage(strokePage, ev.getX(idx), ev.getY(idx))
+                sh.setPts(editBefore)
+                translate(sh, p[0] - moveStart[0], p[1] - moveStart[1])
+                invalidatePages()
+            }
+            Mode.SHAPE_HANDLE -> {
+                val sh = editShape ?: return
+                val p = toPage(strokePage, ev.getX(idx), ev.getY(idx))
+                moveHandle(sh, editHandle, p[0], p[1])
+                if (sh.kind == ShapeKind.RECT || sh.kind == ShapeKind.ELLIPSE) { sh.normalize(); editHandle = handleIndexAfter(sh, p[0], p[1]) }
+                invalidatePages()
+            }
             Mode.MOVE, Mode.RESIZE -> {
                 val img = moveImg ?: return
                 val p = toPage(strokePage, ev.getX(idx), ev.getY(idx))
@@ -373,13 +477,31 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
     private fun stylusUp(ev: MotionEvent, cancel: Boolean) {
         when (mode) {
             Mode.INK -> strokeId?.let { id ->
+                removeCallbacks(holdCheck)
+                val hs = holdShape
+                holdShape = null
                 if (cancel) inProgress.cancelStroke(id, ev)
-                else {
+                else if (hs != null) {
+                    inProgress.cancelStroke(id, ev)
+                    ws.addShape(strokePage, hs)
+                } else {
                     pendingStrokes[id] = Triple(strokePage, strokePen, poly.toFloatArray())
                     inProgress.finishStroke(ev, stylusId, id)
                 }
             }
-            Mode.ERASE -> ws.removeStrokes(isPdf, strokePage, ArrayList(erased))
+            Mode.ERASE -> {
+                ws.removeStrokes(isPdf, strokePage, ArrayList(erased))
+                if (!isPdf) ws.removeShapes(strokePage, ArrayList(erasedShapes))
+            }
+            Mode.SHAPE_NEW -> {
+                val sh = newShape
+                newShape = null
+                if (sh != null && !cancel) {
+                    val (a, b) = sh.pts
+                    if (hypot(a[0] - b[0], a[1] - b[1]) > 8f) { sh.normalize(); ws.addShape(strokePage, sh); ws.selectShape(strokePage to sh) }
+                }
+            }
+            Mode.SHAPE_MOVE, Mode.SHAPE_HANDLE -> editShape?.let { ws.shapeEdited(it, editBefore) }
             Mode.SNIP -> if (!cancel) {
                 val idx = ev.findPointerIndex(stylusId)
                 if (idx >= 0) snip1 = toPage(strokePage, ev.getX(idx), ev.getY(idx))
@@ -389,7 +511,7 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
             Mode.MOVE, Mode.RESIZE -> moveImg?.let { ws.moveImage(it, moveFrom) }
             null -> {}
         }
-        mode = null; stylusId = -1; strokeId = null; moveImg = null
+        mode = null; stylusId = -1; strokeId = null; moveImg = null; editShape = null
         invalidatePages()
     }
 
@@ -407,6 +529,14 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
         var changed = false
         for (i in list.indices.reversed()) {
             if (list[i].hit(x, y, 12f)) { erased.add(list[i] to i); list.removeAt(i); changed = true }
+        }
+        if (!isPdf) {
+            val shapes = ws.nb.pages[page].shapes
+            for (i in shapes.indices.reversed()) {
+                if (distToOutline(shapes[i], x, y) < 12f + shapes[i].width / 2) {
+                    erasedShapes.add(shapes[i] to i); shapes.removeAt(i); changed = true
+                }
+            }
         }
         if (changed) invalidatePages()
     }
