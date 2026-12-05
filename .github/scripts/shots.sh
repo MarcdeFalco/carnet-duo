@@ -2,6 +2,8 @@
 # Lance l'appli dans l'émulateur, simule quelques gestes et prend des captures d'écran.
 set -x
 mkdir -p shots
+adb shell settings put global hide_error_dialogs 1
+sleep 30
 adb install -r app/build/outputs/apk/release/app-release.apk
 adb logcat -c
 adb shell am start -n app.carnetduo/.MainActivity
@@ -54,6 +56,7 @@ else
 fi
 sleep 4
 shot 2-dialogue-nouveau-cahier
+tap_text "Wait"
 tap_text "Créer"
 sleep 6
 shot 3-cahier-ouvert
