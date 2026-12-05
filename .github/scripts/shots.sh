@@ -79,5 +79,29 @@ adb shell input stylus swipe $((W*3/100)) $((H*20/100)) $((W*45/100)) $((H*33/10
 sleep 4
 shot 5-capture-collee
 
+# Formes : un cercle tracé à main levée puis maintenu (reconnaissance)
+tap_text "✎"
+python3 - $((W*80/100)) $((H*60/100)) $((W*6/100)) <<'PY' > cmds.txt
+import math, sys
+cx, cy, r = map(float, sys.argv[1:4])
+pts = [(cx + r*math.cos(t/24*6.2832)*1.05, cy + r*math.sin(t/24*6.2832)*0.9) for t in range(26)]
+out = [f"input stylus motionevent DOWN {int(pts[0][0])} {int(pts[0][1])}"]
+out += [f"input stylus motionevent MOVE {int(x)} {int(y)}" for x, y in pts[1:]]
+out += ["sleep 1.5", f"input stylus motionevent UP {int(pts[-1][0])} {int(pts[-1][1])}"]
+print("; ".join(out))
+PY
+adb shell "$(cat cmds.txt)"
+sleep 1
+# Outil formes : flèche (forme par défaut)
+tap_text "→ ▾"
+adb shell input stylus swipe $((W*58/100)) $((H*75/100)) $((W*72/100)) $((H*68/100)) 500
+sleep 1
+# Ressort
+tap_text "→ ▾"
+tap_text "⌇   Ressort"
+adb shell input stylus swipe $((W*58/100)) $((H*85/100)) $((W*76/100)) $((H*85/100)) 500
+sleep 2
+shot 6-formes
+
 adb logcat -d > shots/logcat.txt
 grep -E "FATAL EXCEPTION" -A 40 shots/logcat.txt > shots/crash.txt || echo "aucun plantage" > shots/crash.txt
