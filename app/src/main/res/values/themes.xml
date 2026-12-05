@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.CarnetDuo" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#23304A</item>
+        <item name="android:navigationBarColor">#ECEAE4</item>
+        <item name="android:windowBackground">@android:color/white</item>
+    </style>
+</resources>
