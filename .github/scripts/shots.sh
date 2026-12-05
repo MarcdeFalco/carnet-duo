@@ -25,32 +25,56 @@ PY
   [ -n "$x" ] && adb shell input tap "$x" "$y"
   sleep 2
 }
+# Trait ondulé au stylet : x0 y0 largeur amplitude
+wave() {
+  python3 - "$@" <<'PY' > cmds.txt
+import math, sys
+x0, y0, w, a = map(float, sys.argv[1:5])
+pts = [(x0 + w*i/30, y0 + a*math.sin(i*0.9) - a*0.5*abs(math.sin(i*0.35))) for i in range(31)]
+out = [f"input stylus motionevent DOWN {int(pts[0][0])} {int(pts[0][1])}"]
+out += [f"input stylus motionevent MOVE {int(x)} {int(y)}" for x, y in pts[1:]]
+out += [f"input stylus motionevent UP {int(pts[-1][0])} {int(pts[-1][1])}"]
+print("; ".join(out))
+PY
+  adb shell "$(cat cmds.txt)"
+}
 
 shot 1-bibliotheque-vide
-tap_text "+ Nouveau cahier"
-shot 2-dialogue-nouveau-cahier
-tap_text "Titre"
-adb shell input text "Suites%snumeriques"
-sleep 1
-tap_text "Créer"
-sleep 4
-shot 3-cahier-vide
 
-# Écriture au stylet (événements de type stylet)
+# Ouvrir un PDF depuis le stockage (comme « Ouvrir avec Carnet Duo »)
+adb push .github/scripts/exemple.pdf /sdcard/Download/cours.pdf
+adb shell content call --method scan_volume --uri content://media --arg external_primary || true
+sleep 3
+ID=$(adb shell content query --uri content://media/external/file --projection _id --where "_display_name=\'cours.pdf\'" | grep -o '_id=[0-9]*' | head -1 | cut -d= -f2)
+echo "id=$ID"
+if [ -n "$ID" ]; then
+  adb shell am start -a android.intent.action.VIEW -t application/pdf -d "content://media/external/file/$ID" --grant-read-uri-permission -n app.carnetduo/.MainActivity
+else
+  tap_text "+ Nouveau cahier"
+fi
+sleep 4
+shot 2-dialogue-nouveau-cahier
+tap_text "Créer"
+sleep 6
+shot 3-cahier-ouvert
+
 W=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | cut -dx -f1)
 H=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | cut -dx -f2)
-for i in 0 1 2 3; do
-  y=$((H/4 + i*H/14))
-  adb shell input stylus swipe $((W/6)) $y $((W/2)) $((y+20)) 400
-  adb shell input stylus swipe $((W/2)) $((y+20)) $((W/2 + W/8)) $((y-10)) 300
-done
-sleep 2
-shot 4-cahier-ecriture
 
-# Annuler avec le bouton
-tap_text "↶"
-sleep 1
-shot 5-apres-annuler
+# Écriture dans les notes (moitié droite)
+for i in 0 1 2 3; do wave $((W*58/100)) $((H*30/100 + i*H*6/100)) $((W*25/100)) 14; done
+# Surligneur sur le PDF (moitié gauche)
+tap_text "▬"
+adb shell input stylus swipe $((W*5/100)) $((H*26/100)) $((W*35/100)) $((H*26/100)) 600
+tap_text "✎"
+sleep 2
+shot 4-ecriture-et-surlignage
+
+# Capture d'une zone du PDF vers les notes
+tap_text "⬚"
+adb shell input stylus swipe $((W*3/100)) $((H*20/100)) $((W*45/100)) $((H*33/100)) 800
+sleep 4
+shot 5-capture-collee
 
 adb logcat -d > shots/logcat.txt
-grep -E "FATAL EXCEPTION|AndroidRuntime" -A 30 shots/logcat.txt > shots/crash.txt || echo "aucun plantage" > shots/crash.txt
+grep -E "FATAL EXCEPTION" -A 40 shots/logcat.txt > shots/crash.txt || echo "aucun plantage" > shots/crash.txt
