@@ -209,6 +209,7 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
 
     private inner class PagesView(c: Context) : View(c) {
         override fun onDraw(c: Canvas) {
+            if (Prefs.eInk) c.drawColor(android.graphics.Color.WHITE)
             viewRect.set(0f, 0f, width.toFloat(), height.toFloat())
             val r = RectF()
             for (i in visiblePages()) {
