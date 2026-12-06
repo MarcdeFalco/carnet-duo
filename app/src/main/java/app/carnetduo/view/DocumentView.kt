@@ -18,6 +18,7 @@ import androidx.ink.authoring.InProgressStrokesFinishedListener
 import androidx.ink.authoring.InProgressStrokesView
 import androidx.ink.strokes.Stroke
 import androidx.input.motionprediction.MotionEventPredictor
+import app.carnetduo.Prefs
 import app.carnetduo.data.InkItem
 import app.carnetduo.data.NOTE_ASPECT
 import app.carnetduo.data.NoteImage
@@ -155,7 +156,7 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
         scroller.forceFinished(true)
         val target = (tops[i] - 10f) * scale()
         val maxY = max(0f, docHeight() * scale() - height)
-        scroller.startScroll(sx.toInt(), sy.toInt(), 0, (target.coerceIn(0f, maxY) - sy).toInt(), 450)
+        scroller.startScroll(sx.toInt(), sy.toInt(), 0, (target.coerceIn(0f, maxY) - sy).toInt(), if (Prefs.eInk) 0 else 450)
         flashPage = i; flashStart = SystemClock.uptimeMillis()
         postInvalidateOnAnimation()
     }
@@ -446,7 +447,14 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                 mode = Mode.INK
                 strokePen = if (tool == Tool.HIGHLIGHTER) Pen.HIGHLIGHTER else Pen.PEN
                 val toWorld = Matrix().also { pageMatrix(page).invert(it) }
-                strokeId = inProgress.startStroke(ev, stylusId, ws.brushFor(strokePen), toWorld, Matrix())
+                if (Prefs.eInk) {
+                    strokeId = null
+                    simpleBrush = ws.brushFor(strokePen)
+                    simpleBatch = androidx.ink.strokes.MutableStrokeInputBatch()
+                    simpleT0 = ev.eventTime; simpleLast = null
+                    simplePath.reset(); simplePath.moveTo(p[0], p[1])
+                    addSimple(p, ev.getPressure(ev.findPointerIndex(stylusId).coerceAtLeast(0)), ev.eventTime)
+                } else strokeId = inProgress.startStroke(ev, stylusId, ws.brushFor(strokePen), toWorld, Matrix())
                 poly.clear(); poly.add(p[0]); poly.add(p[1])
                 holdAnchor = p; holdShape = null
                 if (canRecognize()) postDelayed(holdCheck, 700)
@@ -513,13 +521,21 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
         if (idx < 0) return
         when (mode) {
             Mode.INK -> {
-                val id = strokeId ?: return
-                val predicted = predictor.predict()
-                try { inProgress.addToStroke(ev, stylusId, id, predicted) } finally { predicted?.recycle() }
+                val simple = simpleBatch != null
+                if (!simple) {
+                    val id = strokeId ?: return
+                    val predicted = predictor.predict()
+                    try { inProgress.addToStroke(ev, stylusId, id, predicted) } finally { predicted?.recycle() }
+                }
                 for (h in 0..ev.historySize) {
                     val x = if (h < ev.historySize) ev.getHistoricalX(idx, h) else ev.getX(idx)
                     val y = if (h < ev.historySize) ev.getHistoricalY(idx, h) else ev.getY(idx)
                     val p = toPage(strokePage, x, y)
+                    if (simple) {
+                        val pr = if (h < ev.historySize) ev.getHistoricalPressure(idx, h) else ev.getPressure(idx)
+                        val t = if (h < ev.historySize) ev.getHistoricalEventTime(h) else ev.eventTime
+                        addSimple(p, pr, t); simplePath.lineTo(p[0], p[1])
+                    }
                     val n = poly.size
                     if (hypot(p[0] - poly[n - 2], p[1] - poly[n - 1]) > 2f) { poly.add(p[0]); poly.add(p[1]) }
                     if (hypot(p[0] - holdAnchor[0], p[1] - holdAnchor[1]) > 14f / scale() + 4f) {
@@ -529,6 +545,7 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                         if (canRecognize()) postDelayed(holdCheck, 700)
                     }
                 }
+                if (simple) invalidatePages()
             }
             Mode.ERASE -> {
                 for (h in 0..ev.historySize) {
@@ -617,7 +634,22 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
 
     private fun stylusUp(ev: MotionEvent, cancel: Boolean) {
         when (mode) {
-            Mode.INK -> strokeId?.let { id ->
+            Mode.INK -> if (simpleBatch != null) {
+                removeCallbacks(holdCheck)
+                val hs = holdShape
+                holdShape = null
+                val batch = simpleBatch!!
+                simpleBatch = null
+                if (!cancel) when {
+                    hs != null && strokePen == Pen.HIGHLIGHTER -> straightHighlight(strokePage, hs)
+                    hs != null -> ws.addShape(strokePage, hs)
+                    batch.size >= 1 -> {
+                        val st = Stroke(simpleBrush ?: ws.brushFor(strokePen), batch)
+                        if (strokePage < count()) ws.addStroke(isPdf, strokePage, InkItem(strokePen, st, poly.toFloatArray()))
+                    }
+                }
+                simplePath.reset()
+            } else strokeId?.let { id ->
                 removeCallbacks(holdCheck)
                 val hs = holdShape
                 holdShape = null
@@ -814,7 +846,7 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                         3 -> ws.redo()
                         1 -> onTap(lastTap[0], lastTap[1])
                     }
-                } else if (!zoomed && gMax == 1) {
+                } else if (!zoomed && gMax == 1 && !Prefs.eInk) {
                     vt?.computeCurrentVelocity(1000)
                     val vx = -(vt?.xVelocity ?: 0f); val vy = -(vt?.yVelocity ?: 0f)
                     val s = scale()
@@ -1010,6 +1042,7 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
     }
 
     private fun drawOverlay(c: Canvas, i: Int) {
+        drawSimple(c, i)
         val m = pageMatrix(i)
         if (mode == Mode.ERASE && strokePage == i && ws.eraseArea) eraserPos?.let { p ->
             val q = floatArrayOf(p[0], p[1]); m.mapPoints(q)
@@ -1036,5 +1069,36 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                 for (n in l.nodes) { val q = floatArrayOf(n.x, n.y); mm.mapPoints(q); c.drawCircle(q[0], q[1], n.r * scale(), lassoPaint) }
             }
         }
+    }
+
+    // ================================================================ tracé simple (encre électronique)
+    private var simpleBatch: androidx.ink.strokes.MutableStrokeInputBatch? = null
+    private var simpleBrush: androidx.ink.brush.Brush? = null
+    private var simpleT0 = 0L
+    private var simpleLast: FloatArray? = null
+    private val simplePath = android.graphics.Path()
+    private val simplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+    }
+
+    private fun addSimple(p: FloatArray, pressure: Float, time: Long) {
+        val b = simpleBatch ?: return
+        val l = simpleLast
+        if (l != null && l[0] == p[0] && l[1] == p[1]) return
+        b.add(
+            type = androidx.ink.brush.InputToolType.STYLUS, x = p[0], y = p[1],
+            elapsedTimeMillis = max(0L, time - simpleT0),
+            pressure = pressure.coerceIn(0f, 1f),
+        )
+        simpleLast = p
+    }
+
+    /** Trait en cours, dessiné directement (sans le rendu basse latence, mal géré par l'encre électronique). */
+    private fun drawSimple(c: Canvas, i: Int) {
+        if (simpleBatch == null || strokePage != i) return
+        val br = simpleBrush ?: return
+        simplePaint.color = br.colorIntArgb
+        simplePaint.strokeWidth = br.size * (if (strokePen == Pen.HIGHLIGHTER) 1f else 0.8f)
+        c.save(); c.concat(pageMatrix(i)); c.drawPath(simplePath, simplePaint); c.restore()
     }
 }

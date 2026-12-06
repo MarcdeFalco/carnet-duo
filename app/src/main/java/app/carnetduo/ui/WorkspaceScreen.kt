@@ -59,8 +59,9 @@ import app.carnetduo.data.Layout
 import app.carnetduo.data.Paper
 import app.carnetduo.data.ShapeKind
 import app.carnetduo.data.Store
-import app.carnetduo.view.HL_COLORS
-import app.carnetduo.view.PEN_COLORS
+import app.carnetduo.view.hlPalette
+import app.carnetduo.view.penPalette
+import app.carnetduo.Prefs
 import app.carnetduo.view.Tool
 import app.carnetduo.view.Workspace
 import kotlinx.coroutines.delay
@@ -140,7 +141,7 @@ private fun NotesPane(ws: Workspace, modifier: Modifier) {
         val canPaste = Clipboard.clip != null
         if (sel || modeName != null || canPaste) Row(
             Modifier.align(Alignment.TopCenter).padding(10.dp)
-                .shadow(6.dp, RoundedCornerShape(16.dp))
+                .then(if (Prefs.eInk) Modifier.border(2.dp, Color.Black, RoundedCornerShape(16.dp)) else Modifier.shadow(6.dp, RoundedCornerShape(16.dp)))
                 .background(Color.White, RoundedCornerShape(16.dp)).padding(6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -185,7 +186,7 @@ private fun PdfPane(ws: Workspace, modifier: Modifier) {
         AndroidView({ ws.pdfView }, Modifier.fillMaxSize())
         if (ws.tool == Tool.SNIP) Row(
             Modifier.align(Alignment.TopCenter).padding(10.dp)
-                .shadow(6.dp, RoundedCornerShape(16.dp))
+                .then(if (Prefs.eInk) Modifier.border(2.dp, Color.Black, RoundedCornerShape(16.dp)) else Modifier.shadow(6.dp, RoundedCornerShape(16.dp)))
                 .background(Color.White, RoundedCornerShape(16.dp)).padding(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -283,7 +284,7 @@ private fun Toolbar(ws: Workspace, onBack: () -> Unit) {
             Btn("✥ Sélection", on = ws.tool == Tool.SELECT) { ws.selectTool(Tool.SELECT) }
             Sep()
             val hl = ws.tool == Tool.HIGHLIGHTER
-            val pal = if (hl) HL_COLORS else PEN_COLORS
+            val pal = if (hl) hlPalette() else penPalette()
             pal.forEachIndexed { i, c ->
                 val on = i == (if (hl) ws.hlColor else ws.penColor)
                 Box(
@@ -320,6 +321,10 @@ private fun Toolbar(ws: Workspace, onBack: () -> Unit) {
             Btn("⋯", big = true) { menu = true }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("Ajouter une page de notes") }, onClick = { menu = false; ws.addNotePage() })
+                DropdownMenuItem(
+                    text = { Text((if (Prefs.eInk) "✓ " else "    ") + "Mode encre électronique (liseuse Boox…)") },
+                    onClick = { menu = false; Prefs.updateEInk(!Prefs.eInk); ws.refreshAll() },
+                )
                 HorizontalDivider()
                 Text("Papier des nouvelles pages", fontSize = 12.sp, color = Color(0xFF6F7685), modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
                 Paper.entries.forEach { p ->

@@ -26,10 +26,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Prefs.init(this)
         val store = Store(this)
         incomingPdf = pdfFrom(intent)
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = InkBlue, secondary = Accent, background = Sand, surface = Color.White)) {
+            MaterialTheme(colorScheme = lightColorScheme(primary = InkBlue, secondary = Accent, background = if (Prefs.eInk) Color.White else Sand, surface = Color.White)) {
                 var openId by rememberSaveable { mutableStateOf<String?>(null) }
                 val id = openId
                 if (id == null) {

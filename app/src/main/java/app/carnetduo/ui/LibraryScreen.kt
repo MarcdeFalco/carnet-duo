@@ -80,7 +80,7 @@ fun LibraryScreen(store: Store, incomingPdf: Uri?, onIncomingHandled: () -> Unit
             (query.isBlank() || it.title.contains(query, true) || it.subject.contains(query, true))
     }
 
-    Column(Modifier.fillMaxSize().background(Sand)) {
+    Column(Modifier.fillMaxSize().background(if (app.carnetduo.Prefs.eInk) Color.White else Sand)) {
         Row(
             Modifier.fillMaxWidth().background(InkBlue).padding(horizontal = 20.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,

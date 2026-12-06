@@ -196,5 +196,15 @@ tap_text "Disposer en arbre"
 sleep 2
 shot 8-arbre
 
+# Mode encre électronique : tracé simple, palette de gris
+tap_text "⋯"
+tap_text "    Mode encre électronique (liseuse Boox…)"
+tap_text "✎"
+for i in 0 1; do wave $((W*58/100)) $((H*80/100 + i*H*6/100)) $((W*25/100)) 14; sleep 1; done
+tap_text "▬"
+adb shell input stylus swipe $((W*56/100)) $((H*80/100)) $((W*85/100)) $((H*80/100)) 600
+sleep 2
+shot 9-mode-encre
+
 adb logcat -d > shots/logcat.txt
 grep -E "FATAL EXCEPTION" -A 40 shots/logcat.txt > shots/crash.txt || echo "aucun plantage" > shots/crash.txt

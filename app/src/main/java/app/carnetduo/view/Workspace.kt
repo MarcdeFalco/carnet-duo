@@ -40,6 +40,11 @@ enum class Tool { PEN, HIGHLIGHTER, SHAPE, GRAPH, ERASER, SNIP, SELECT }
 
 val PEN_COLORS = intArrayOf(0xFF1B1F3B.toInt(), 0xFF2457C5.toInt(), 0xFFC62F2F.toInt(), 0xFF1D8A4C.toInt(), 0xFF8A3FC4.toInt())
 val HL_COLORS = intArrayOf(0x55FFD400.toInt(), 0x5532D74B.toInt(), 0x5530A8FF.toInt(), 0x55FF4FA3.toInt(), 0x55FF8A00.toInt())
+/** Palettes du mode encre électronique : des gris bien distincts une fois affichés. */
+val PEN_COLORS_EINK = intArrayOf(0xFF000000.toInt(), 0xFF3C3C3C.toInt(), 0xFF6E6E6E.toInt(), 0xFF9C9C9C.toInt())
+val HL_COLORS_EINK = intArrayOf(0x66A8A8A8, 0x55707070)
+fun penPalette() = if (app.carnetduo.Prefs.eInk) PEN_COLORS_EINK else PEN_COLORS
+fun hlPalette() = if (app.carnetduo.Prefs.eInk) HL_COLORS_EINK else HL_COLORS
 val PEN_SIZES = floatArrayOf(1.4f, 2.2f, 3.2f, 4.5f, 6.5f, 9f, 13f)
 val ERASER_R = floatArrayOf(6f, 14f, 30f)
 val HL_SIZES = floatArrayOf(8f, 12f, 16f, 22f, 30f, 40f, 52f)
@@ -127,8 +132,8 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
     // ------------------------------------------------------------ outils
     fun currentPen() = if (tool == Tool.HIGHLIGHTER) Pen.HIGHLIGHTER else Pen.PEN
     fun brushFor(pen: Pen) = when (pen) {
-        Pen.PEN -> makeBrush(pen, PEN_COLORS[penColor], PEN_SIZES[width])
-        Pen.HIGHLIGHTER -> makeBrush(pen, HL_COLORS[hlColor], HL_SIZES[width])
+        Pen.PEN -> makeBrush(pen, penPalette().let { it[penColor.coerceIn(0, it.lastIndex)] }, PEN_SIZES[width])
+        Pen.HIGHLIGHTER -> makeBrush(pen, hlPalette().let { it[hlColor.coerceIn(0, it.lastIndex)] }, HL_SIZES[width])
     }
 
     fun selectTool(t: Tool) {
@@ -150,7 +155,7 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
     }
 
     // ------------------------------------------------------------ formes
-    fun shapeColor() = PEN_COLORS[penColor]
+    fun shapeColor() = penPalette().let { it[penColor.coerceIn(0, it.lastIndex)] }
     fun shapeWidth() = PEN_SIZES[width]
 
     fun selectShape(sel: Pair<Int, Shape>?) {
@@ -193,7 +198,7 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
 
     fun setPenColorIdx(i: Int) {
         penColor = i
-        selectedShape?.second?.let { styleChanged(it, PEN_COLORS[i], it.width, it.dashed) }
+        selectedShape?.second?.let { styleChanged(it, penPalette()[i], it.width, it.dashed) }
     }
     fun setWidthIdx(i: Int) {
         width = i
