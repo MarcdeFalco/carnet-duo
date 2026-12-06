@@ -124,7 +124,7 @@ tap_text "⌫ ▾"
 adb shell input stylus swipe $((W*68/100)) $((H*26/100)) $((W*68/100)) $((H*90/100)) 900
 sleep 1
 # Lasso autour du cercle puis Dupliquer
-tap_text "✥"
+tap_text "✥ Sélection"
 python3 - $((W*80/100)) $((H*60/100)) $((W*10/100)) <<'PY' > cmds.txt
 import math, sys
 cx, cy, r = map(float, sys.argv[1:4])

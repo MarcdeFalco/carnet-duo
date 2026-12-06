@@ -137,13 +137,15 @@ private fun NotesPane(ws: Workspace, modifier: Modifier) {
             Tool.ERASER -> if (ws.eraseArea) "⌫  Gomme par zone" else "⌫  Gomme par trait"
             else -> null
         }
-        if (sel || modeName != null) Row(
+        val canPaste = Clipboard.clip != null
+        if (sel || modeName != null || canPaste) Row(
             Modifier.align(Alignment.TopCenter).padding(10.dp)
                 .shadow(6.dp, RoundedCornerShape(16.dp))
                 .background(Color.White, RoundedCornerShape(16.dp)).padding(6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            if (!sel && modeName == null && canPaste) Btn("Coller") { ws.paste() }
             if (!sel && modeName != null) {
                 Text(modeName, color = InkBlue, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 10.dp))
                 if (ws.tool == Tool.SELECT && Clipboard.clip != null) Btn("Coller") { ws.paste() }
@@ -278,7 +280,7 @@ private fun Toolbar(ws: Workspace, onBack: () -> Unit) {
                 }
             }
             if (ws.hasPdf) Btn("⬚", on = ws.tool == Tool.SNIP, big = true) { ws.selectTool(Tool.SNIP) }
-            Btn("✥", on = ws.tool == Tool.SELECT, big = true) { ws.selectTool(Tool.SELECT) }
+            Btn("✥ Sélection", on = ws.tool == Tool.SELECT) { ws.selectTool(Tool.SELECT) }
             Sep()
             val hl = ws.tool == Tool.HIGHLIGHTER
             val pal = if (hl) HL_COLORS else PEN_COLORS

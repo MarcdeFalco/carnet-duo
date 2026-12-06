@@ -485,7 +485,7 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                 mode = Mode.SNIP; snip0 = p; snip1 = p.copyOf()
             }
             Tool.SELECT -> {
-                if (isPdf) { stylusId = -1; return }
+                if (isPdf) { ws.message = "La sélection fonctionne dans les notes. Pour copier un morceau du PDF, utilise la capture ⬚."; stylusId = -1; return }
                 ws.lasso?.let { l ->
                     if (l.page == page && lassoBox(l).contains(p[0], p[1])) {
                         mode = Mode.LASSO_MOVE; lassoStart = p; lassoD = floatArrayOf(0f, 0f); return
