@@ -27,6 +27,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Prefs.init(this)
+        if (Prefs.isBoox) runCatching {
+            if (Build.VERSION.SDK_INT >= 30) org.lsposed.hiddenapibypass.HiddenApiBypass.addHiddenApiExemptions("")
+            com.onyx.android.sdk.rx.RxManager.Builder.initAppContext(applicationContext)
+        }
         val store = Store(this)
         incomingPdf = pdfFrom(intent)
         setContent {

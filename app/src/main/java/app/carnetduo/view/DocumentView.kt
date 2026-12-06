@@ -122,6 +122,54 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
     }
 
     private val tmp = RectF()
+    fun currentScale() = scale()
+
+    // ---------------------------------------------------------------- stylet Boox (écriture brute)
+    /** Trait reçu du SDK Onyx ; [ox], [oy] = position de cette vue dans la vue hôte. */
+    fun rawStroke(pts: List<app.carnetduo.onyx.RawPt>, ox: Float, oy: Float) {
+        if (pts.isEmpty()) return
+        val page = pageAt(pts[0].x - ox, pts[0].y - oy)
+        if (page < 0) return
+        val pen = ws.currentPen()
+        val batch = androidx.ink.strokes.MutableStrokeInputBatch()
+        val poly = ArrayList<Float>()
+        val t0 = pts[0].t
+        var lx = Float.NaN; var ly = Float.NaN; var lt = 0L
+        for (r in pts) {
+            val p = toPage(page, r.x - ox, r.y - oy)
+            if (p[0] == lx && p[1] == ly) continue
+            val t = max(lt, r.t - t0)
+            batch.add(type = androidx.ink.brush.InputToolType.STYLUS, x = p[0], y = p[1], elapsedTimeMillis = t, pressure = r.p)
+            if (poly.isEmpty() || hypot(p[0] - poly[poly.size - 2], p[1] - poly[poly.size - 1]) > 2f) { poly.add(p[0]); poly.add(p[1]) }
+            lx = p[0]; ly = p[1]; lt = t
+        }
+        if (batch.size == 0) return
+        ws.addStroke(isPdf, page, InkItem(pen, Stroke(ws.brushFor(pen), batch), poly.toFloatArray()))
+    }
+
+    fun rawErase(pts: List<app.carnetduo.onyx.RawPt>, ox: Float, oy: Float) {
+        if (pts.isEmpty()) return
+        val page = pageAt(pts[0].x - ox, pts[0].y - oy)
+        if (page < 0) return
+        strokePage = page
+        val beforePage = if (isPdf) null else ws.nb.pages[page].snap()
+        val beforeAnn = if (isPdf) ws.nb.annots(page).toList() else null
+        eraseChanged = false; eraserPos = null
+        for (r in pts) {
+            val p = toPage(page, r.x - ox, r.y - oy)
+            val last = eraserPos
+            if (last != null) {
+                val d = hypot(p[0] - last[0], p[1] - last[1])
+                val step = max(2f, (if (ws.eraseArea) ws.eraserR() else 12f) * 0.6f)
+                val n = (d / step).toInt()
+                for (k in 1..n) { val f = k / (n + 1f); eraseAt(page, last[0] + (p[0] - last[0]) * f, last[1] + (p[1] - last[1]) * f) }
+            }
+            eraseAt(page, p[0], p[1])
+        }
+        eraserPos = null
+        if (eraseChanged) { beforePage?.let { ws.pageChanged(page, it) }; beforeAnn?.let { ws.annotsChanged(page, it) } }
+    }
+
     fun pageAt(x: Float, y: Float): Int {
         for (i in visiblePages()) {
             pageRect(i, tmp)
@@ -173,6 +221,7 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        post { ws.updateOnyx() }
         if (oldw > 0 && w > 0) { val k = w.toFloat() / oldw; sy *= k; sx *= k }
         relayoutPages()
     }

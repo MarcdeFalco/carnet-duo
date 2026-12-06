@@ -45,6 +45,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    packaging {
+        jniLibs { pickFirsts += "**/*.so" }
+        resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    }
     buildFeatures { compose = true }
 }
 
@@ -66,4 +70,21 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+
+    // SDK Onyx (liseuses Boox) : écriture basse latence au stylet, comme l'appli Notable.
+    // N'est utilisé que sur les appareils Boox.
+    implementation("com.onyx.android.sdk:onyxsdk-device:1.2.26") {
+        exclude(group = "com.android.support", module = "support-compat")
+    }
+    implementation("com.onyx.android.sdk:onyxsdk-pen:1.4.8") {
+        exclude(group = "com.android.support", module = "support-compat")
+        exclude(group = "com.android.support", module = "appcompat-v7")
+    }
+    implementation("com.onyx.android.sdk:onyxsdk-base:1.6.42") {
+        exclude(group = "com.android.support", module = "support-compat")
+        exclude(group = "com.android.support", module = "appcompat-v7")
+    }
+    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:4.3")
+    implementation("io.reactivex.rxjava2:rxjava:2.2.21")
+    implementation("io.reactivex.rxjava2:rxandroid:2.1.1")
 }

@@ -29,6 +29,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
 import app.carnetduo.view.GraphKind
 import app.carnetduo.view.Clipboard
 import androidx.compose.material3.DropdownMenuItem
@@ -71,7 +73,9 @@ fun WorkspaceScreen(store: Store, id: String, onBack: () -> Unit) {
     val context = LocalContext.current
     val ws = remember(id) { store.load(id)?.let { Workspace(context, store, it) } }
     if (ws == null) { LaunchedEffect(Unit) { onBack() }; return }
-    DisposableEffect(ws) { onDispose { ws.close() } }
+    val hostView = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(ws) { ws.attachOnyx(hostView.rootView); onDispose { ws.close() } }
+    LaunchedEffect(ws.tool, ws.width, ws.penColor, ws.hlColor, ws.layout, ws.split) { ws.updateOnyx() }
     BackHandler { if (!ws.backStep()) { ws.saveNow(); onBack() } }
 
     Column(Modifier.fillMaxSize()) {
@@ -140,7 +144,7 @@ private fun NotesPane(ws: Workspace, modifier: Modifier) {
         }
         val canPaste = Clipboard.clip != null
         if (sel || modeName != null || canPaste) Row(
-            Modifier.align(Alignment.TopCenter).padding(10.dp)
+            Modifier.align(Alignment.TopCenter).padding(10.dp).onyxExclude(ws, "bar" + ws.hashCode())
                 .then(if (Prefs.eInk) Modifier.border(2.dp, Color.Black, RoundedCornerShape(16.dp)) else Modifier.shadow(6.dp, RoundedCornerShape(16.dp)))
                 .background(Color.White, RoundedCornerShape(16.dp)).padding(6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -185,7 +189,7 @@ private fun PdfPane(ws: Workspace, modifier: Modifier) {
     Box(modifier) {
         AndroidView({ ws.pdfView }, Modifier.fillMaxSize())
         if (ws.tool == Tool.SNIP) Row(
-            Modifier.align(Alignment.TopCenter).padding(10.dp)
+            Modifier.align(Alignment.TopCenter).padding(10.dp).onyxExclude(ws, "snipbar")
                 .then(if (Prefs.eInk) Modifier.border(2.dp, Color.Black, RoundedCornerShape(16.dp)) else Modifier.shadow(6.dp, RoundedCornerShape(16.dp)))
                 .background(Color.White, RoundedCornerShape(16.dp)).padding(6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -196,7 +200,7 @@ private fun PdfPane(ws: Workspace, modifier: Modifier) {
         val n = ws.pdf?.pageCount ?: 0
         if (ws.pdfPageMode && n > 0) {
             Row(
-                Modifier.align(Alignment.BottomCenter).padding(12.dp)
+                Modifier.align(Alignment.BottomCenter).padding(12.dp).onyxExclude(ws, "pdfnav")
                     .background(InkBlue.copy(alpha = 0.85f), RoundedCornerShape(24.dp)).padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -242,6 +246,7 @@ private fun Toolbar(ws: Workspace, onBack: () -> Unit) {
                     if (ws.tool == Tool.SHAPE) shapesMenu = true else ws.selectTool(Tool.SHAPE)
                 }
                 DropdownMenu(expanded = shapesMenu, onDismissRequest = { shapesMenu = false }) {
+                OnyxPause(ws)
                     ShapeKind.entries.forEach { k ->
                         DropdownMenuItem(
                             text = { Text("${k.glyph}   ${k.label}" + if (k == ShapeKind.POLYGON) " (touche chaque sommet)" else "") },
@@ -258,6 +263,7 @@ private fun Toolbar(ws: Workspace, onBack: () -> Unit) {
                     if (ws.tool == Tool.GRAPH) graphMenu = true else ws.selectTool(Tool.GRAPH)
                 }
                 DropdownMenu(expanded = graphMenu, onDismissRequest = { graphMenu = false }) {
+                OnyxPause(ws)
                     GraphKind.entries.forEach { k ->
                         DropdownMenuItem(
                             text = { Text((if (ws.graphKind == k) "✓ " else "    ") + "${k.glyph}   ${k.label}") },
@@ -272,6 +278,7 @@ private fun Toolbar(ws: Workspace, onBack: () -> Unit) {
                     if (ws.tool == Tool.ERASER) eraserMenu = true else ws.selectTool(Tool.ERASER)
                 }
                 DropdownMenu(expanded = eraserMenu, onDismissRequest = { eraserMenu = false }) {
+                OnyxPause(ws)
                     DropdownMenuItem(text = { Text((if (ws.eraseArea) "✓ " else "    ") + "Gomme par zone (efface seulement ce qu'elle touche)") }, onClick = { ws.eraseArea = true; eraserMenu = false })
                     DropdownMenuItem(text = { Text((if (!ws.eraseArea) "✓ " else "    ") + "Gomme par trait (efface le trait entier)") }, onClick = { ws.eraseArea = false; eraserMenu = false })
                     HorizontalDivider()
@@ -320,6 +327,7 @@ private fun Toolbar(ws: Workspace, onBack: () -> Unit) {
         Box {
             Btn("⋯", big = true) { menu = true }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                OnyxPause(ws)
                 DropdownMenuItem(text = { Text("Ajouter une page de notes") }, onClick = { menu = false; ws.addNotePage() })
                 DropdownMenuItem(
                     text = { Text((if (Prefs.eInk) "✓ " else "    ") + "Mode encre électronique (liseuse Boox…)") },
@@ -349,6 +357,7 @@ private fun Toolbar(ws: Workspace, onBack: () -> Unit) {
 
     if (renaming) {
         var t by remember { mutableStateOf(ws.title) }
+        OnyxPause(ws)
         AlertDialog(
             onDismissRequest = { renaming = false },
             title = { Text("Renommer le cahier") },
@@ -377,5 +386,24 @@ private fun Btn(label: String, on: Boolean = false, enabled: Boolean = true, big
             fontSize = if (big) 20.sp else 15.sp,
             color = when { on -> Color.White; !enabled -> Color(0xFFBBBBBB); else -> InkBlue },
         )
+    }
+}
+
+
+/** Coupe l'écriture brute du stylet Boox tant que ce composant est affiché (menus, fenêtres). */
+@Composable
+fun OnyxPause(ws: Workspace) {
+    DisposableEffect(Unit) { ws.onyx?.pause(true); onDispose { ws.onyx?.pause(false) } }
+}
+
+/** Zone que le stylet Boox ne doit pas dessiner (barres flottantes au-dessus des pages). */
+@Composable
+fun Modifier.onyxExclude(ws: Workspace, key: String): Modifier {
+    if (ws.onyx == null) return this
+    DisposableEffect(key) { onDispose { ws.onyxExcludes.remove(key); ws.updateOnyx() } }
+    return this.onGloballyPositioned { c ->
+        val b = c.boundsInWindow()
+        val r = android.graphics.Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
+        if (ws.onyxExcludes[key] != r) { ws.onyxExcludes[key] = r; ws.updateOnyx() }
     }
 }

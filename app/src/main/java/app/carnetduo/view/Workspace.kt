@@ -144,6 +144,7 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
         if (t != Tool.GRAPH && t != Tool.SELECT) { selNode = null; selEdge = null }
         if (t != Tool.SELECT) lasso = null
         if (t == Tool.GRAPH) message = "Touche pour créer un nœud, glisse d'un nœud à un autre pour une arête (ou vers le vide pour un nouveau nœud). Écris les noms au stylo dans les nœuds."
+        main.post { updateOnyx() }
         if (t == Tool.SELECT) message = "Entoure au stylet ce que tu veux déplacer, copier ou dupliquer."
         if (t == Tool.SNIP) message = "Encadre au stylet une zone du PDF : elle sera copiée dans tes notes avec un lien vers la page."
     }
@@ -198,10 +199,12 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
 
     fun setPenColorIdx(i: Int) {
         penColor = i
+        updateOnyx()
         selectedShape?.second?.let { styleChanged(it, penPalette()[i], it.width, it.dashed) }
     }
     fun setWidthIdx(i: Int) {
         width = i
+        updateOnyx()
         selectedShape?.second?.let { styleChanged(it, it.color, PEN_SIZES[i], it.dashed) }
     }
     fun toggleDashed() {
@@ -580,7 +583,56 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
 
     fun rename(t: String) { title = t; nb.meta.title = t; saveMeta() }
 
+    // ------------------------------------------------------------ stylet Boox (SDK Onyx)
+    var onyx: app.carnetduo.onyx.OnyxPen? = null
+        private set
+    private var onyxHost: android.view.View? = null
+    val onyxExcludes = HashMap<String, android.graphics.Rect>()
+
+    fun attachOnyx(host: android.view.View) {
+        if (!(app.carnetduo.Prefs.eInk && app.carnetduo.Prefs.isBoox) || onyx != null) return
+        onyxHost = host
+        onyx = runCatching {
+            app.carnetduo.onyx.OnyxPen(host, onStroke = { routeRaw(it, false) }, onErase = { routeRaw(it, true) })
+        }.onFailure { android.util.Log.e("CarnetDuo", "SDK Onyx indisponible", it) }.getOrNull()
+        host.post { updateOnyx() }
+    }
+
+    private fun offsetOf(v: android.view.View, host: android.view.View): IntArray {
+        val a = IntArray(2); val b = IntArray(2)
+        v.getLocationInWindow(a); host.getLocationInWindow(b)
+        return intArrayOf(a[0] - b[0], a[1] - b[1])
+    }
+
+    private fun shownViews() = listOf(pdfView, notesView).filter { it.isShown && it.width > 1 && it.height > 1 }
+
+    fun updateOnyx() {
+        val o = onyx ?: return
+        val host = onyxHost ?: return
+        runCatching {
+            val zones = shownViews().map { v -> val off = offsetOf(v, host); android.graphics.Rect(off[0], off[1], off[0] + v.width, off[1] + v.height) }
+            val pen = currentPen()
+            val br = brushFor(pen)
+            val active = (tool == Tool.PEN || tool == Tool.HIGHLIGHTER) && zones.isNotEmpty()
+            val color = if (pen == Pen.HIGHLIGHTER) 0xFF999999.toInt() else (br.colorIntArgb or 0xFF000000.toInt())
+            o.update(zones, onyxExcludes.values.toList(), active, br.size * notesView.currentScale(), color, pen == Pen.HIGHLIGHTER)
+        }.onFailure { android.util.Log.e("CarnetDuo", "Onyx", it) }
+    }
+
+    private fun routeRaw(pts: List<app.carnetduo.onyx.RawPt>, erase: Boolean) {
+        val host = onyxHost ?: return
+        if (pts.isEmpty()) return
+        val v = shownViews().firstOrNull { v ->
+            val off = offsetOf(v, host)
+            pts[0].x >= off[0] && pts[0].x < off[0] + v.width && pts[0].y >= off[1] && pts[0].y < off[1] + v.height
+        } ?: return
+        val off = offsetOf(v, host)
+        if (erase) v.rawErase(pts, off[0].toFloat(), off[1].toFloat()) else v.rawStroke(pts, off[0].toFloat(), off[1].toFloat())
+        onyx?.refresh { refreshAll() }
+    }
+
     fun close() {
+        onyx?.close(); onyx = null
         saveNow()
         io.shutdown()
         pdf?.close()
