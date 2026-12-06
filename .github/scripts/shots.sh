@@ -119,5 +119,52 @@ adb shell input stylus swipe $((W*58/100)) $((H*85/100)) $((W*76/100)) $((H*85/1
 sleep 2
 shot 6-formes
 
+# Surligneur maintenu : doit devenir un trait droit horizontal
+tap_text "▬"
+adb shell "input stylus motionevent DOWN $((W*5/100)) $((H*45/100)); input stylus motionevent MOVE $((W*12/100)) $((H*45/100+6)); input stylus motionevent MOVE $((W*20/100)) $((H*45/100-5)); input stylus motionevent MOVE $((W*30/100)) $((H*45/100+4)); input stylus motionevent MOVE $((W*38/100)) $((H*45/100+2)); sleep 1.5; input stylus motionevent UP $((W*38/100)) $((H*45/100+2))"
+sleep 2
+shot 6b-surligneur-droit
+
+# Automate
+tap_text "Notes"
+sleep 2
+drag() { adb shell "input stylus motionevent DOWN $1 $2; input stylus motionevent MOVE $(( ($1+$3)/2 )) $(( ($2+$4)/2 )); input stylus motionevent MOVE $3 $4; input stylus motionevent UP $3 $4"; sleep 1; }
+ptap() { adb shell "input stylus motionevent DOWN $1 $2; input stylus motionevent UP $1 $2"; sleep 1; }
+tap_text "⊚ ▾"
+tap_text "⊚ ▾"
+tap_text "    ◎   Automate"
+AX=$((W*25/100)); AY=$((H*35/100)); BX=$((W*45/100)); BY=$((H*35/100)); CX=$((W*35/100)); CY=$((H*52/100)); DX=$((W*65/100))
+ptap $AX $AY; ptap $BX $BY; ptap $CX $CY
+drag $AX $AY $BX $BY
+drag $BX $BY $CX $CY
+drag $CX $CY $AX $AY
+adb shell "input stylus motionevent DOWN $CX $CY; input stylus motionevent MOVE $((CX+60)) $((CY+90)); input stylus motionevent MOVE $((CX+10)) $((CY+130)); input stylus motionevent MOVE $((CX-60)) $((CY+90)); input stylus motionevent MOVE $CX $CY; input stylus motionevent UP $CX $CY"
+sleep 1
+drag $BX $BY $DX $BY
+ptap $AX $AY
+tap_text "→ Initial"
+ptap $DX $BY
+tap_text "◎ Final"
+shot 7a-automate-selection
+tap_text "✎"
+for X in $AX $BX $CX $DX; do Y=$AY; [ $X = $CX ] && Y=$CY; wave $((X-15)) $Y 30 8; sleep 0.5; done
+sleep 2
+shot 7-automate
+
+# Arbre
+tap_text "◎ ▾"
+tap_text "◎ ▾"
+tap_text "    ⋔   Arbre"
+RX=$((W*50/100)); RY=$((H*68/100))
+ptap $RX $RY
+drag $RX $RY $((W*30/100)) $((H*80/100))
+drag $RX $RY $((W*55/100)) $((H*82/100))
+drag $RX $RY $((W*75/100)) $((H*79/100))
+drag $((W*30/100)) $((H*80/100)) $((W*28/100)) $((H*92/100))
+ptap $RX $RY
+tap_text "Disposer en arbre"
+sleep 2
+shot 8-arbre
+
 adb logcat -d > shots/logcat.txt
 grep -E "FATAL EXCEPTION" -A 40 shots/logcat.txt > shots/crash.txt || echo "aucun plantage" > shots/crash.txt
