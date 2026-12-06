@@ -126,14 +126,17 @@ sleep 2
 shot 6b-surligneur-droit
 
 # Automate
-tap_text "Notes"
+# Faire défiler les notes jusqu'à une page vierge (au doigt)
+adb shell input swipe $((W*75/100)) $((H*85/100)) $((W*75/100)) $((H*20/100)) 900
+sleep 1
+adb shell input swipe $((W*75/100)) $((H*85/100)) $((W*75/100)) $((H*20/100)) 900
 sleep 2
 drag() { adb shell "input stylus motionevent DOWN $1 $2; input stylus motionevent MOVE $(( ($1+$3)/2 )) $(( ($2+$4)/2 )); input stylus motionevent MOVE $3 $4; input stylus motionevent UP $3 $4"; sleep 1; }
 ptap() { adb shell "input stylus motionevent DOWN $1 $2; input stylus motionevent UP $1 $2"; sleep 1; }
 tap_text "⊚ ▾"
 tap_text "⊚ ▾"
 tap_text "    ◎   Automate"
-AX=$((W*25/100)); AY=$((H*35/100)); BX=$((W*45/100)); BY=$((H*35/100)); CX=$((W*35/100)); CY=$((H*52/100)); DX=$((W*65/100))
+AX=$((W*60/100)); AY=$((H*30/100)); BX=$((W*75/100)); BY=$((H*30/100)); CX=$((W*67/100)); CY=$((H*45/100)); DX=$((W*90/100))
 ptap $AX $AY; ptap $BX $BY; ptap $CX $CY
 drag $AX $AY $BX $BY
 drag $BX $BY $CX $CY
@@ -155,12 +158,12 @@ shot 7-automate
 tap_text "◎ ▾"
 tap_text "◎ ▾"
 tap_text "    ⋔   Arbre"
-RX=$((W*50/100)); RY=$((H*68/100))
+RX=$((W*75/100)); RY=$((H*62/100))
 ptap $RX $RY
-drag $RX $RY $((W*30/100)) $((H*80/100))
-drag $RX $RY $((W*55/100)) $((H*82/100))
-drag $RX $RY $((W*75/100)) $((H*79/100))
-drag $((W*30/100)) $((H*80/100)) $((W*28/100)) $((H*92/100))
+drag $RX $RY $((W*60/100)) $((H*74/100))
+drag $RX $RY $((W*77/100)) $((H*76/100))
+drag $RX $RY $((W*92/100)) $((H*73/100))
+drag $((W*60/100)) $((H*74/100)) $((W*58/100)) $((H*88/100))
 ptap $RX $RY
 tap_text "Disposer en arbre"
 sleep 2
