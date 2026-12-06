@@ -252,8 +252,8 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
             val m = pageMatrix(i)
             c.save()
             c.clipRect(r)
-            for (it in list) if (it.pen == Pen.HIGHLIGHTER) ws.renderer.draw(c, it.stroke, m)
-            for (it in list) if (it.pen == Pen.PEN) ws.renderer.draw(c, it.stroke, m)
+            for (it in list) if (it.pen == Pen.HIGHLIGHTER) ws.drawInk(c, it.stroke, m)
+            for (it in list) if (it.pen == Pen.PEN) ws.drawInk(c, it.stroke, m)
             c.restore()
         }
     }

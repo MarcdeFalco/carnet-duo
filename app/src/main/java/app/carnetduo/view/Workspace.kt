@@ -63,6 +63,17 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
     var pdf: PdfSource? = null
         private set
     val renderer: CanvasStrokeRenderer = CanvasStrokeRenderer.create()
+
+    /**
+     * Dessine un trait Ink avec la transformation page → écran [m].
+     * Le renderer n'applique pas lui-même [m] au canevas : il faut l'y concaténer.
+     */
+    fun drawInk(c: Canvas, stroke: androidx.ink.strokes.Stroke, m: Matrix) {
+        c.save()
+        c.concat(m)
+        renderer.draw(c, stroke, m)
+        c.restore()
+    }
     val pdfView = DocumentView(context, this, isPdf = true)
     val notesView = DocumentView(context, this, isPdf = false)
 
@@ -256,8 +267,8 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
         val m = Matrix().apply { setTranslate(-r.left, -r.top); postScale(k, k) }
         val c = Canvas(bmp)
         val list = nb.annots(page)
-        list.filter { it.pen == Pen.HIGHLIGHTER }.forEach { renderer.draw(c, it.stroke, m) }
-        list.filter { it.pen == Pen.PEN }.forEach { renderer.draw(c, it.stroke, m) }
+        list.filter { it.pen == Pen.HIGHLIGHTER }.forEach { drawInk(c, it.stroke, m) }
+        list.filter { it.pen == Pen.PEN }.forEach { drawInk(c, it.stroke, m) }
 
         val id = UUID.randomUUID().toString().take(10)
         images.put(id, bmp)
@@ -340,8 +351,8 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
         drawPaper(c, p.paper, RectF(0f, 0f, widthPx, widthPx * NOTE_ASPECT))
         for (im in p.images) image(im.id)?.let { c.drawBitmap(it, null, RectF(im.x * k, im.y * k, (im.x + im.w) * k, (im.y + im.h) * k), null) }
         val m = Matrix().apply { setScale(k, k) }
-        p.strokes.filter { it.pen == Pen.HIGHLIGHTER }.forEach { renderer.draw(c, it.stroke, m) }
-        p.strokes.filter { it.pen == Pen.PEN }.forEach { renderer.draw(c, it.stroke, m) }
+        p.strokes.filter { it.pen == Pen.HIGHLIGHTER }.forEach { drawInk(c, it.stroke, m) }
+        p.strokes.filter { it.pen == Pen.PEN }.forEach { drawInk(c, it.stroke, m) }
         p.shapes.forEach { drawShape(c, it, m) }
     }
 

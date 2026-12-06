@@ -79,6 +79,22 @@ adb shell input stylus swipe $((W*3/100)) $((H*20/100)) $((W*45/100)) $((H*33/10
 sleep 4
 shot 5-capture-collee
 
+# Contrôle de position : un trait horizontal épais doit apparaître exactement là où le stylet est passé
+tap_text "✎"
+X1=$((W*62/100)); X2=$((W*74/100)); Y=$((H*93/100))
+adb shell input stylus swipe $X1 $Y $X2 $Y 500
+sleep 2
+shot 5b-controle-position
+python3 -m pip install -q pillow >/dev/null 2>&1
+python3 - shots/5b-controle-position.png $(( (X1+X2)/2 )) $Y <<'PY' > shots/position-check.txt
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("L"); x, y = int(sys.argv[2]), int(sys.argv[3])
+dark = [dy for dy in range(-12, 13) if im.getpixel((x, y + dy)) < 110]
+print("OK : trait sous le stylet" if dark else "ECHEC : rien de sombre sous le stylet", "| pixels sombres aux décalages", dark)
+PY
+cat shots/position-check.txt
+
 # Formes : un cercle tracé à main levée puis maintenu (reconnaissance)
 tap_text "✎"
 python3 - $((W*80/100)) $((H*60/100)) $((W*6/100)) <<'PY' > cmds.txt
