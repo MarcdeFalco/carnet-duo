@@ -120,7 +120,7 @@ fun drawGraph(
         val a = page.node(e.from) ?: continue; val b = page.node(e.to) ?: continue
         val g = edgeGeom(e, a, b)
         edgePaint.color = e.color
-        c.drawPath(g.path, edgePaint)
+        strokeMaybeRough(c, g.path, edgePaint, app.carnetduo.Prefs.handDrawn, e.id.hashCode())
         if (e.directed) arrowHead(c, g.end[0], g.end[1], g.endAngle, e.color)
         if (e.id == selEdge) {
             c.drawPath(g.path, selRing.apply { alpha = 120 })
@@ -136,8 +136,13 @@ fun drawGraph(
     for (n in page.nodes) {
         nodeStroke.color = n.color
         c.drawCircle(n.x, n.y, n.r, nodeFill)
-        c.drawCircle(n.x, n.y, n.r, nodeStroke)
-        if (n.final) c.drawCircle(n.x, n.y, n.r - 7f, nodeStroke)
+        if (app.carnetduo.Prefs.handDrawn) {
+            drawRough(c, Path().apply { addCircle(n.x, n.y, n.r, Path.Direction.CW) }, nodeStroke, n.id.hashCode())
+            if (n.final) drawRough(c, Path().apply { addCircle(n.x, n.y, n.r - 7f, Path.Direction.CW) }, nodeStroke, n.id.hashCode() + 1)
+        } else {
+            c.drawCircle(n.x, n.y, n.r, nodeStroke)
+            if (n.final) c.drawCircle(n.x, n.y, n.r - 7f, nodeStroke)
+        }
         if (n.initial) {
             edgePaint.color = n.color
             c.drawLine(n.x - n.r - 50f, n.y, n.x - n.r - 2f, n.y, edgePaint)

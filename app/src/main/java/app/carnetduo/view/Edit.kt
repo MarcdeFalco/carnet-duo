@@ -18,6 +18,7 @@ import app.carnetduo.data.InkItem
 import app.carnetduo.data.NoteImage
 import app.carnetduo.data.NotePage
 import app.carnetduo.data.Pen
+import app.carnetduo.data.Plot
 import app.carnetduo.data.Shape
 import app.carnetduo.data.ShapeKind
 import app.carnetduo.data.makeBrush
@@ -176,15 +177,16 @@ fun NoteImage.dup(newId: String = id) = NoteImage(newId, x, y, w, h, linkPage)
 
 class PageSnap(
     val strokes: List<InkItem>, val shapes: List<Shape>, val images: List<NoteImage>,
-    val graph: Pair<List<GNode>, List<GEdge>>,
+    val graph: Pair<List<GNode>, List<GEdge>>, val plots: List<Plot>,
 )
 
-fun NotePage.snap() = PageSnap(strokes.toList(), shapes.map { it.dup() }, images.map { it.dup() }, graphSnapshot())
+fun NotePage.snap() = PageSnap(strokes.toList(), shapes.map { it.dup() }, images.map { it.dup() }, graphSnapshot(), plots.map { it.dup() })
 fun NotePage.restore(s: PageSnap) {
     strokes.clear(); strokes.addAll(s.strokes)
     shapes.clear(); shapes.addAll(s.shapes.map { it.dup() })
     images.clear(); images.addAll(s.images.map { it.dup() })
     restoreGraph(s.graph)
+    plots.clear(); plots.addAll(s.plots.map { it.dup() })
 }
 
 // ======================================================================== sélection au lasso et presse-papiers
@@ -195,8 +197,9 @@ class Lasso(
     val shapes: MutableList<Shape>,
     val images: MutableList<NoteImage>,
     val nodes: MutableList<GNode>,
+    val plots: MutableList<Plot> = mutableListOf(),
 ) {
-    fun isEmpty() = strokes.isEmpty() && shapes.isEmpty() && images.isEmpty() && nodes.isEmpty()
+    fun isEmpty() = strokes.isEmpty() && shapes.isEmpty() && images.isEmpty() && nodes.isEmpty() && plots.isEmpty()
 }
 
 fun pointInPoly(poly: FloatArray, x: Float, y: Float): Boolean {
@@ -219,7 +222,8 @@ fun lassoPick(page: Int, pg: NotePage, poly: FloatArray): Lasso {
     val shapes = pg.shapes.filter { val b = bounds(it); pointInPoly(poly, b.centerX(), b.centerY()) }
     val images = pg.images.filter { pointInPoly(poly, it.x + it.w / 2, it.y + it.h / 2) }
     val nodes = pg.nodes.filter { pointInPoly(poly, it.x, it.y) }
-    return Lasso(page, strokes.toMutableList(), shapes.toMutableList(), images.toMutableList(), nodes.toMutableList())
+    val plots = pg.plots.filter { pointInPoly(poly, it.x + it.w / 2, it.y + it.h / 2) }
+    return Lasso(page, strokes.toMutableList(), shapes.toMutableList(), images.toMutableList(), nodes.toMutableList(), plots.toMutableList())
 }
 
 fun lassoBounds(l: Lasso): RectF {
@@ -232,6 +236,7 @@ fun lassoBounds(l: Lasso): RectF {
     for (s in l.shapes) { val b = bounds(s); add(b.left, b.top, b.right, b.bottom) }
     for (im in l.images) add(im.x, im.y, im.x + im.w, im.y + im.h)
     for (n in l.nodes) add(n.x - n.r, n.y - n.r, n.x + n.r, n.y + n.r)
+    for (p in l.plots) add(p.x, p.y, p.x + p.w, p.y + p.h)
     if (r.left > r.right) r.set(0f, 0f, 0f, 0f)
     return r
 }
@@ -245,6 +250,7 @@ class Clip(
     val edges: List<GEdge>,
     val sourceNb: String,
     val sourcePage: Int,
+    val plots: List<Plot> = emptyList(),
 )
 
 object Clipboard {

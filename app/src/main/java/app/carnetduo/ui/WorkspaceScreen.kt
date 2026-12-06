@@ -28,6 +28,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.Checkbox
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
@@ -75,6 +77,7 @@ fun WorkspaceScreen(store: Store, id: String, onBack: () -> Unit) {
     if (ws == null) { LaunchedEffect(Unit) { onBack() }; return }
     val hostView = androidx.compose.ui.platform.LocalView.current
     DisposableEffect(ws) { ws.attachOnyx(hostView.rootView); onDispose { ws.close() } }
+    ws.plotDraft?.let { d -> PlotDialog(ws, d) }
     LaunchedEffect(ws.tool, ws.width, ws.penColor, ws.hlColor, ws.layout, ws.split) { ws.updateOnyx() }
     BackHandler { if (!ws.backStep()) { ws.saveNow(); onBack() } }
 
@@ -134,7 +137,7 @@ private fun NotesPane(ws: Workspace, modifier: Modifier) {
     Box(modifier) {
         AndroidView({ ws.notesView }, Modifier.fillMaxSize())
         ws.graphTick
-        val sel = ws.lasso != null || ws.selected != null || ws.selectedShape != null || ws.draftPoly != null || ws.selectedNode() != null || ws.selectedEdge() != null
+        val sel = ws.selectedPlot != null || ws.lasso != null || ws.selected != null || ws.selectedShape != null || ws.draftPoly != null || ws.selectedNode() != null || ws.selectedEdge() != null
         val modeName = when (ws.tool) {
             Tool.GRAPH -> "${ws.graphKind.glyph}  ${ws.graphKind.label}"
             Tool.SHAPE -> "${ws.shapeKind.glyph}  ${ws.shapeKind.label}"
@@ -155,6 +158,10 @@ private fun NotesPane(ws: Workspace, modifier: Modifier) {
                 Text(modeName, color = InkBlue, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 10.dp))
                 if (ws.tool == Tool.SELECT && Clipboard.clip != null) Btn("Coller") { ws.paste() }
                 Btn("✕ Retour au crayon") { ws.selectTool(Tool.PEN) }
+            }
+            if (ws.selectedPlot != null) {
+                Btn("Modifier le graphe") { ws.editSelectedPlot() }
+                Button(onClick = { ws.deleteSelectedPlot() }) { Text("Supprimer") }
             }
             if (ws.lasso != null) {
                 Btn("Copier") { ws.copyLasso() }
@@ -287,6 +294,7 @@ private fun Toolbar(ws: Workspace, onBack: () -> Unit) {
                     }
                 }
             }
+            Btn("f(x)") { ws.newPlot() }
             if (ws.hasPdf) Btn("⬚", on = ws.tool == Tool.SNIP, big = true) { ws.selectTool(Tool.SNIP) }
             Btn("✥ Sélection", on = ws.tool == Tool.SELECT) { ws.selectTool(Tool.SELECT) }
             Sep()
@@ -329,6 +337,10 @@ private fun Toolbar(ws: Workspace, onBack: () -> Unit) {
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 OnyxPause(ws)
                 DropdownMenuItem(text = { Text("Ajouter une page de notes") }, onClick = { menu = false; ws.addNotePage() })
+                DropdownMenuItem(
+                    text = { Text((if (Prefs.handDrawn) "✓ " else "    ") + "Formes et graphes façon main levée") },
+                    onClick = { menu = false; Prefs.updateHandDrawn(!Prefs.handDrawn); ws.refreshAll() },
+                )
                 DropdownMenuItem(
                     text = { Text((if (Prefs.eInk) "✓ " else "    ") + "Mode encre électronique (liseuse Boox…)") },
                     onClick = { menu = false; Prefs.updateEInk(!Prefs.eInk); ws.refreshAll() },
@@ -407,3 +419,59 @@ fun Modifier.onyxExclude(ws: Workspace, key: String): Modifier {
         if (ws.onyxExcludes[key] != r) { ws.onyxExcludes[key] = r; ws.updateOnyx() }
     }
 }
+
+
+/** Fenêtre de saisie d'un graphe de fonction(s). */
+@Composable
+private fun PlotDialog(ws: Workspace, d: app.carnetduo.data.Plot) {
+    OnyxPause(ws)
+    var exprs by remember { mutableStateOf(d.exprs.joinToString("\n")) }
+    var xmin by remember { mutableStateOf(fmtNum(d.xmin)) }
+    var xmax by remember { mutableStateOf(fmtNum(d.xmax)) }
+    var ymin by remember { mutableStateOf(fmtNum(d.ymin)) }
+    var ymax by remember { mutableStateOf(fmtNum(d.ymax)) }
+    var auto by remember { mutableStateOf(d.autoY) }
+    var grid by remember { mutableStateOf(d.grid) }
+    val lines = exprs.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    val err = lines.firstNotNullOfOrNull { l -> app.carnetduo.view.exprError(l)?.let { "« $l » : $it" } }
+    fun num(s: String) = s.replace(',', '.').trim().toDoubleOrNull()
+    val x0 = num(xmin); val x1 = num(xmax); val y0 = num(ymin); val y1 = num(ymax)
+    val rangeOk = x0 != null && x1 != null && x0 < x1 && (auto || (y0 != null && y1 != null && y0 < y1))
+    AlertDialog(
+        onDismissRequest = { ws.plotDraft = null },
+        title = { Text("Graphe de fonction") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(exprs, { exprs = it }, label = { Text("y = … (une fonction par ligne)") },
+                    placeholder = { Text("x^2 - 1\nsin(2x)\nexp(-x)") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                Text(err ?: "Exemples : x^2 - 1, 2sin(x), sqrt(x), ln(x), |x|, exp(-x^2), 1/x, pi, e",
+                    color = if (err != null) Color(0xFFB9382F) else Color(0xFF6F7685), fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(xmin, { xmin = it }, label = { Text("x min") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(xmax, { xmax = it }, label = { Text("x max") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(auto, { auto = it }); Text("y automatique")
+                    Spacer(Modifier.width(16.dp))
+                    Checkbox(grid, { grid = it }); Text("Quadrillage")
+                }
+                if (!auto) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(ymin, { ymin = it }, label = { Text("y min") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(ymax, { ymax = it }, label = { Text("y max") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+            }
+        },
+        confirmButton = {
+            Button(enabled = err == null && lines.isNotEmpty() && rangeOk, onClick = {
+                val p = d.dup()
+                p.exprs.clear(); p.exprs.addAll(lines)
+                p.xmin = x0!!; p.xmax = x1!!; p.autoY = auto; p.grid = grid
+                if (!auto) { p.ymin = y0!!; p.ymax = y1!! }
+                ws.applyPlot(p)
+            }) { Text("Tracer") }
+        },
+        dismissButton = { TextButton(onClick = { ws.plotDraft = null }) { Text("Annuler") } },
+    )
+}
+
+private fun fmtNum(v: Double) = if (v == Math.rint(v)) v.toLong().toString() else v.toString()

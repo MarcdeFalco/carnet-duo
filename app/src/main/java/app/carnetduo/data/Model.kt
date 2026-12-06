@@ -108,8 +108,9 @@ class NotePage(
     val shapes: MutableList<Shape> = mutableListOf(),
     val nodes: MutableList<GNode> = mutableListOf(),
     val edges: MutableList<GEdge> = mutableListOf(),
+    val plots: MutableList<Plot> = mutableListOf(),
 ) {
-    val isEmpty get() = strokes.isEmpty() && images.isEmpty() && shapes.isEmpty() && nodes.isEmpty()
+    val isEmpty get() = strokes.isEmpty() && images.isEmpty() && shapes.isEmpty() && nodes.isEmpty() && plots.isEmpty()
     fun node(id: String) = nodes.firstOrNull { it.id == id }
 
     /** Copie de l'état des diagrammes (pour annuler / rétablir). */
@@ -258,7 +259,8 @@ class Notebook(val meta: NotebookMeta, val pages: MutableList<NotePage>, val pdf
                 .put("images", JSONArray().apply { p.images.forEach { put(it.toJson()) } })
                 .put("shapes", JSONArray().apply { p.shapes.forEach { put(it.toJson()) } })
                 .put("nodes", JSONArray().apply { p.nodes.forEach { put(it.toJson()) } })
-                .put("edges", JSONArray().apply { p.edges.forEach { put(it.toJson()) } }))
+                .put("edges", JSONArray().apply { p.edges.forEach { put(it.toJson()) } })
+                .put("plots", JSONArray().apply { p.plots.forEach { put(it.toJson()) } }))
         }
         val an = JSONObject()
         for ((k, v) in pdfAnnots) if (v.isNotEmpty()) an.put(k.toString(), JSONArray().apply { v.forEach { put(it.toJson()) } })
@@ -276,6 +278,7 @@ class Notebook(val meta: NotebookMeta, val pages: MutableList<NotePage>, val pdf
                 val ha = p.optJSONArray("shapes") ?: JSONArray()
                 val na = p.optJSONArray("nodes") ?: JSONArray()
                 val ea = p.optJSONArray("edges") ?: JSONArray()
+                val pla = p.optJSONArray("plots") ?: JSONArray()
                 pages += NotePage(
                     Paper.valueOf(p.optString("paper", "GRID")),
                     MutableList(sa.length()) { InkItem.fromJson(sa.getJSONObject(it)) },
@@ -283,6 +286,7 @@ class Notebook(val meta: NotebookMeta, val pages: MutableList<NotePage>, val pdf
                     MutableList(ha.length()) { Shape.fromJson(ha.getJSONObject(it)) },
                     MutableList(na.length()) { GNode.fromJson(na.getJSONObject(it)) },
                     MutableList(ea.length()) { GEdge.fromJson(ea.getJSONObject(it)) },
+                    MutableList(pla.length()) { Plot.fromJson(pla.getJSONObject(it)) },
                 )
             }
             if (pages.isEmpty()) pages += NotePage(meta.paper)
@@ -293,6 +297,33 @@ class Notebook(val meta: NotebookMeta, val pages: MutableList<NotePage>, val pdf
                 annots[k.toInt()] = MutableList(arr.length()) { InkItem.fromJson(arr.getJSONObject(it)) }
             }
             return Notebook(meta, pages, annots)
+        }
+    }
+}
+
+
+/** Graphe de fonction(s) : repère (x, y, w, h en unités de page) et expressions en x. */
+class Plot(
+    val id: String,
+    var x: Float, var y: Float, var w: Float, var h: Float,
+    var xmin: Double, var xmax: Double, var ymin: Double, var ymax: Double,
+    var autoY: Boolean,
+    val exprs: MutableList<String>,
+    var grid: Boolean = true,
+) {
+    fun contains(px: Float, py: Float) = px in x..(x + w) && py in y..(y + h)
+    fun dup(newId: String = id) = Plot(newId, x, y, w, h, xmin, xmax, ymin, ymax, autoY, exprs.toMutableList(), grid)
+    fun toJson() = JSONObject().put("id", id).put("x", x.toDouble()).put("y", y.toDouble()).put("w", w.toDouble()).put("h", h.toDouble())
+        .put("xmin", xmin).put("xmax", xmax).put("ymin", ymin).put("ymax", ymax).put("autoY", autoY).put("grid", grid)
+        .put("exprs", JSONArray().apply { exprs.forEach { put(it) } })
+    companion object {
+        fun fromJson(o: JSONObject): Plot {
+            val ea = o.optJSONArray("exprs") ?: JSONArray()
+            return Plot(
+                o.getString("id"), o.getDouble("x").toFloat(), o.getDouble("y").toFloat(), o.getDouble("w").toFloat(), o.getDouble("h").toFloat(),
+                o.optDouble("xmin", -5.0), o.optDouble("xmax", 5.0), o.optDouble("ymin", -5.0), o.optDouble("ymax", 5.0),
+                o.optBoolean("autoY", false), MutableList(ea.length()) { ea.getString(it) }, o.optBoolean("grid", true),
+            )
         }
     }
 }

@@ -20,10 +20,20 @@ object Prefs {
     var eInk by mutableStateOf(false)
         private set
 
+    /** Formes, diagrammes et graphes dessinés façon main levée. */
+    var handDrawn by mutableStateOf(false)
+        private set
+
     fun init(ctx: Context) {
         val p = ctx.getSharedPreferences("reglages", Context.MODE_PRIVATE)
         sp = p
         eInk = p.getBoolean("eink", isBoox)
+        handDrawn = p.getBoolean("main_levee", false)
+    }
+
+    fun updateHandDrawn(v: Boolean) {
+        handDrawn = v
+        sp?.edit()?.putBoolean("main_levee", v)?.apply()
     }
 
     fun updateEInk(v: Boolean) {

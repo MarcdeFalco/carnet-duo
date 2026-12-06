@@ -196,6 +196,24 @@ tap_text "Disposer en arbre"
 sleep 2
 shot 8-arbre
 
+# Graphe de fonction
+tap_text "f(x)"
+sleep 2
+adb shell input keyevent KEYCODE_MOVE_END
+adb shell input keyevent KEYCODE_ENTER
+adb shell input text "x^2/4-2"
+sleep 1
+shot 10a-dialogue-fonction
+adb shell input keyevent KEYCODE_BACK
+sleep 1
+tap_text "Tracer"
+sleep 2
+shot 10-graphe-fonction
+tap_text "⋯"
+tap_text "    Formes et graphes façon main levée"
+sleep 2
+shot 11-main-levee
+
 # Mode encre électronique : tracé simple, palette de gris
 tap_text "⋯"
 tap_text "    Mode encre électronique (liseuse Boox…)"

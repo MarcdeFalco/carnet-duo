@@ -32,13 +32,15 @@ fun drawShape(c: Canvas, s: Shape, m: Matrix, colorOverride: Int? = null) {
     shapePaint.color = colorOverride ?: s.color
     shapePaint.strokeWidth = s.width
     shapePaint.pathEffect = if (s.dashed) DashPathEffect(floatArrayOf(s.width * 3f + 6f, s.width * 2.5f + 6f), 0f) else null
-    c.drawPath(shapePath(s), shapePaint)
+    val hand = app.carnetduo.Prefs.handDrawn
+    val seed = s.kind.ordinal * 131 + s.pts.size * 17 + s.color + (s.width * 10).toInt()
+    strokeMaybeRough(c, shapePath(s), shapePaint, hand, seed)
     shapePaint.pathEffect = null
     // Pointes de flèche (toujours en trait plein)
     if (s.kind == ShapeKind.ARROW || s.kind == ShapeKind.DOUBLE_ARROW) {
         val (a, b) = s.pts
-        c.drawPath(arrowHead(a, b, s.width), shapePaint)
-        if (s.kind == ShapeKind.DOUBLE_ARROW) c.drawPath(arrowHead(b, a, s.width), shapePaint)
+        strokeMaybeRough(c, arrowHead(a, b, s.width), shapePaint, hand, seed + 3)
+        if (s.kind == ShapeKind.DOUBLE_ARROW) strokeMaybeRough(c, arrowHead(b, a, s.width), shapePaint, hand, seed + 5)
     }
     c.restore()
 }

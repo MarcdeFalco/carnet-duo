@@ -142,7 +142,7 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
         if (t != Tool.SELECT) select(null)
         if (t != Tool.SELECT && t != Tool.SHAPE) selectShape(null)
         if (t != Tool.GRAPH && t != Tool.SELECT) { selNode = null; selEdge = null }
-        if (t != Tool.SELECT) lasso = null
+        if (t != Tool.SELECT) { lasso = null; selectedPlot = null }
         if (t == Tool.GRAPH) message = "Touche pour créer un nœud, glisse d'un nœud à un autre pour une arête (ou vers le vide pour un nouveau nœud). Écris les noms au stylo dans les nœuds."
         main.post { updateOnyx() }
         if (t == Tool.SELECT) message = "Entoure au stylet ce que tu veux déplacer, copier ou dupliquer."
@@ -381,6 +381,7 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
         drawPaper(c, p.paper, RectF(0f, 0f, widthPx, widthPx * NOTE_ASPECT))
         for (im in p.images) image(im.id)?.let { c.drawBitmap(it, null, RectF(im.x * k, im.y * k, (im.x + im.w) * k, (im.y + im.h) * k), null) }
         val m = Matrix().apply { setScale(k, k) }
+        p.plots.forEach { drawPlot(c, it, m, app.carnetduo.Prefs.eInk, app.carnetduo.Prefs.handDrawn) }
         p.strokes.filter { it.pen == Pen.HIGHLIGHTER }.forEach { drawInk(c, it.stroke, m) }
         p.strokes.filter { it.pen == Pen.PEN }.forEach { drawInk(c, it.stroke, m) }
         p.shapes.forEach { drawShape(c, it, m) }
@@ -460,7 +461,53 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
     var eraserSize by mutableIntStateOf(1)
     fun eraserR() = ERASER_R[eraserSize]
 
-    private fun dropSelections() { lasso = null; selected = null; selectedShape = null; selNode = null; selEdge = null }
+    private fun dropSelections() { lasso = null; selected = null; selectedShape = null; selNode = null; selEdge = null; selectedPlot = null }
+
+    // ------------------------------------------------------------ graphes de fonctions
+    var selectedPlot by mutableStateOf<Pair<Int, app.carnetduo.data.Plot>?>(null)
+    /** Graphe en cours d'édition dans la fenêtre (null = fenêtre fermée). */
+    var plotDraft by mutableStateOf<app.carnetduo.data.Plot?>(null)
+    private var plotDraftIsNew = false
+
+    fun newPlot() {
+        plotDraftIsNew = true
+        plotDraft = app.carnetduo.data.Plot("", 0f, 0f, 560f, 400f, -5.0, 5.0, -5.0, 5.0, true, mutableListOf("sin(x)"))
+    }
+    fun editSelectedPlot() { val (_, p) = selectedPlot ?: return; plotDraftIsNew = false; plotDraft = p.dup() }
+
+    fun applyPlot(d: app.carnetduo.data.Plot) {
+        plotDraft = null
+        if (plotDraftIsNew) {
+            val page = notesView.centerPage().coerceIn(0, nb.pages.lastIndex)
+            val pg = nb.pages[page]
+            val before = pg.snap()
+            val y = (notesView.visibleTopInPage(page) + 60f).coerceIn(20f, PAGE_W * NOTE_ASPECT - d.h - 20f)
+            val p = d.dup(newId()).also { it.x = (PAGE_W - it.w) / 2; it.y = y }
+            pg.plots.add(p)
+            if (layout == Layout.PDF) setLayoutMode(Layout.SPLIT)
+            selectTool(Tool.SELECT)
+            selectedPlot = page to p
+            pageChanged(page, before)
+            message = "Graphe ajouté. Outil Sélection : glisse-le, tire le coin pour l'agrandir, « Modifier » pour changer les fonctions."
+        } else {
+            val (page, p) = selectedPlot ?: return
+            val pg = nb.pages[page]
+            val before = pg.snap()
+            p.xmin = d.xmin; p.xmax = d.xmax; p.ymin = d.ymin; p.ymax = d.ymax; p.autoY = d.autoY; p.grid = d.grid
+            p.exprs.clear(); p.exprs.addAll(d.exprs)
+            pageChanged(page, before)
+            selectedPlot = page to p
+        }
+    }
+
+    fun deleteSelectedPlot() {
+        val (page, p) = selectedPlot ?: return
+        val pg = nb.pages[page]
+        val before = pg.snap()
+        pg.plots.remove(p)
+        selectedPlot = null
+        pageChanged(page, before)
+    }
 
     /** Enregistre une modification quelconque d'une page de notes (annulable). */
     fun pageChanged(page: Int, before: PageSnap) {
@@ -487,7 +534,7 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
             l.strokes.toList(), l.shapes.map { it.dup() },
             l.images.mapNotNull { im -> image(im.id)?.let { b -> im.dup() to b.copy(b.config ?: Bitmap.Config.ARGB_8888, false) } },
             l.nodes.map { it.copy() }, pg.edges.filter { it.from in ids && it.to in ids }.map { it.copy() },
-            nb.meta.id, l.page,
+            nb.meta.id, l.page, l.plots.map { it.dup() },
         )
     }
 
@@ -504,6 +551,7 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
         pg.images.removeAll { s -> l.images.any { it === s } }
         val ids = l.nodes.map { it.id }.toSet()
         pg.nodes.removeAll { it.id in ids }; pg.edges.removeAll { it.from in ids || it.to in ids }
+        pg.plots.removeAll { s -> l.plots.any { it === s } }
         lasso = null
         pageChanged(l.page, before)
     }
@@ -521,6 +569,7 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
         l.shapes.forEach { translate(it, dx, dy) }
         l.images.forEach { it.x += dx; it.y += dy }
         l.nodes.forEach { it.x += dx; it.y += dy }
+        l.plots.forEach { it.x += dx; it.y += dy }
         pageChanged(l.page, before)
         lasso = l
     }
@@ -529,7 +578,7 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
         val c = Clipboard.clip ?: return
         val page = notesView.centerPage().coerceIn(0, nb.pages.lastIndex)
         if (c.sourceNb == nb.meta.id && c.sourcePage == page) { pasteClip(c, page, 30f, 30f); return }
-        val b = lassoBounds(Lasso(page, c.strokes.toMutableList(), c.shapes.toMutableList(), c.images.map { it.first }.toMutableList(), c.nodes.toMutableList()))
+        val b = lassoBounds(Lasso(page, c.strokes.toMutableList(), c.shapes.toMutableList(), c.images.map { it.first }.toMutableList(), c.nodes.toMutableList(), c.plots.toMutableList()))
         val top = notesView.visibleTopInPage(page)
         val dy = if (b.top < top || b.top > top + 700f) top + 60f - b.top else 0f
         pasteClip(c, page, 0f, dy)
@@ -549,17 +598,18 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
         val idMap = c.nodes.associate { it.id to newId() }
         val nodes = c.nodes.map { it.moved(idMap.getValue(it.id), dx, dy) }
         val edges = c.edges.map { it.relinked(newId(), idMap.getValue(it.from), idMap.getValue(it.to)) }
-        pg.strokes.addAll(strokes); pg.shapes.addAll(shapes); pg.images.addAll(imgs); pg.nodes.addAll(nodes); pg.edges.addAll(edges)
+        val plots = c.plots.map { it.dup(newId()).also { p -> p.x += dx; p.y += dy } }
+        pg.strokes.addAll(strokes); pg.shapes.addAll(shapes); pg.images.addAll(imgs); pg.nodes.addAll(nodes); pg.edges.addAll(edges); pg.plots.addAll(plots)
         if (tool != Tool.SELECT) selectTool(Tool.SELECT)
-        lasso = Lasso(page, strokes.toMutableList(), shapes.toMutableList(), imgs.toMutableList(), nodes.toMutableList())
+        lasso = Lasso(page, strokes.toMutableList(), shapes.toMutableList(), imgs.toMutableList(), nodes.toMutableList(), plots.toMutableList())
         pageChanged(page, before)
         message = "Collé : fais glisser le cadre au stylet pour le placer."
     }
 
-    fun hasSelection() = lasso != null || selected != null || selectedShape != null || draftPoly != null || selNode != null || selEdge != null
+    fun hasSelection() = selectedPlot != null || lasso != null || selected != null || selectedShape != null || draftPoly != null || selNode != null || selEdge != null
     fun clearSelection() {
         if (draftPoly != null) finishPolygon()
-        select(null); selectShape(null); selNode = null; selEdge = null; lasso = null
+        select(null); selectShape(null); selNode = null; selEdge = null; lasso = null; selectedPlot = null
         notesView.invalidatePages()
     }
     /** Mode « spécial » dont on peut sortir par Retour (on revient au crayon). */

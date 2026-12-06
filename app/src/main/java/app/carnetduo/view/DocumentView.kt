@@ -313,6 +313,18 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                     c.drawCircle(d.right, d.bottom, 16f, handle)
                 }
             }
+            val m0 = pageMatrix(i)
+            c.save(); c.clipRect(r)
+            for (pl in page.plots) {
+                val mm = if (plotDrag != null && ws.selectedPlot?.second === pl) m0 else m0
+                drawPlot(c, pl, mm, Prefs.eInk, Prefs.handDrawn)
+                if (ws.selectedPlot?.second === pl) {
+                    val b = RectF(pl.x, pl.y, pl.x + pl.w, pl.y + pl.h); m0.mapRect(b)
+                    c.drawRect(b.left - 6, b.top - 6, b.right + 6, b.bottom + 6, selPaint)
+                    c.drawCircle(b.right, b.bottom, 16f, handle)
+                }
+            }
+            c.restore()
             drawStrokes(c, i, r, page.strokes)
             val m = pageMatrix(i)
             c.save(); c.clipRect(r)
@@ -366,7 +378,7 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
     }
 
     // ================================================================ entrées
-    private enum class Mode { INK, ERASE, SNIP, MOVE, RESIZE, SHAPE_NEW, SHAPE_MOVE, SHAPE_HANDLE, SHAPE_SCALE, SHAPE_ROTATE, GRAPH, LASSO, LASSO_MOVE }
+    private enum class Mode { INK, ERASE, SNIP, MOVE, RESIZE, SHAPE_NEW, SHAPE_MOVE, SHAPE_HANDLE, SHAPE_SCALE, SHAPE_ROTATE, GRAPH, LASSO, LASSO_MOVE, PLOT }
     private var pivot = floatArrayOf(0f, 0f)
     private var startMeasure = 0f
 
@@ -551,6 +563,17 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                     ws.lasso = null
                 }
                 if (grabShape(page, p)) return
+                val pls = ws.nb.pages[page].plots
+                val pl = pls.lastOrNull { hypot(p[0] - (it.x + it.w), p[1] - (it.y + it.h)) < 30f } ?: pls.lastOrNull { it.contains(p[0], p[1]) }
+                if (pl != null) {
+                    ws.select(null); ws.selectShape(null)
+                    ws.selectedPlot = page to pl
+                    mode = Mode.PLOT
+                    plotDrag = PlotDrag(pl, p, RectF(pl.x, pl.y, pl.x + pl.w, pl.y + pl.h),
+                        hypot(p[0] - (pl.x + pl.w), p[1] - (pl.y + pl.h)) < 40f, ws.nb.pages[page].snap())
+                    invalidatePages(); return
+                }
+                ws.selectedPlot = null
                 val img = ws.nb.pages[page].images.lastOrNull { it.contains(p[0], p[1]) }
                     ?: ws.nb.pages[page].images.lastOrNull { hypot(p[0] - (it.x + it.w), p[1] - (it.y + it.h)) < 30f }
                 if (img == null) {
@@ -660,6 +683,14 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                 }
                 invalidatePages()
             }
+            Mode.PLOT -> plotDrag?.let { d ->
+                val p = toPage(strokePage, ev.getX(idx), ev.getY(idx))
+                val dx = p[0] - d.start[0]; val dy = p[1] - d.start[1]
+                if (d.resize) { d.plot.w = (d.from.width() + dx).coerceIn(160f, PAGE_W); d.plot.h = (d.from.height() + dy).coerceIn(120f, PAGE_W * NOTE_ASPECT) }
+                else { d.plot.x = d.from.left + dx; d.plot.y = d.from.top + dy }
+                d.moved = true
+                invalidatePages()
+            }
             Mode.LASSO_MOVE -> {
                 val p = toPage(strokePage, ev.getX(idx), ev.getY(idx))
                 lassoD = floatArrayOf(p[0] - lassoStart[0], p[1] - lassoStart[1])
@@ -747,6 +778,7 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                 }
                 lassoPts.clear()
             }
+            Mode.PLOT -> { plotDrag?.let { if (it.moved) ws.pageChanged(strokePage, it.before) }; plotDrag = null }
             Mode.LASSO_MOVE -> {
                 val d = lassoD
                 lassoD = floatArrayOf(0f, 0f)
@@ -1151,4 +1183,8 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
         simplePaint.strokeWidth = br.size * (if (strokePen == Pen.HIGHLIGHTER) 1f else 0.8f)
         c.save(); c.concat(pageMatrix(i)); c.drawPath(simplePath, simplePaint); c.restore()
     }
+
+    // ================================================================ graphes de fonctions
+    private class PlotDrag(val plot: app.carnetduo.data.Plot, val start: FloatArray, val from: RectF, val resize: Boolean, val before: PageSnap) { var moved = false }
+    private var plotDrag: PlotDrag? = null
 }
