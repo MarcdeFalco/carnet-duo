@@ -11,6 +11,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -44,11 +45,6 @@ jobs:
           FP=$($AS verify --print-certs CarnetDuo.apk | grep -m1 "SHA-256 digest" | sed 's/.*: //')
           echo "SIGN_FP=$FP" >> "$GITHUB_ENV"
           echo "Clé : $FP"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: CarnetDuo-apk
-          path: CarnetDuo.apk
 
       - name: Publier la dernière version
         env:

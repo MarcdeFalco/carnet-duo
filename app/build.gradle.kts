@@ -12,8 +12,10 @@ android {
         applicationId = "app.carnetduo"
         minSdk = 29
         targetSdk = 36
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "0.1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        // Minutes écoulées depuis le 1er janvier 2026 : toujours croissant, que l'APK
+        // soit compilé par GitHub ou sur l'ordinateur (une mise à jour ne peut pas « redescendre »).
+        versionCode = ((System.currentTimeMillis() / 60000L) - 29_453_760L).toInt()
+        versionName = "0.1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "local")
     }
 
     // Clé de signature stable (fournie par la CI) pour pouvoir mettre l'appli à jour sans la désinstaller.
