@@ -535,6 +535,14 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                     val x = if (h < ev.historySize) ev.getHistoricalX(idx, h) else ev.getX(idx)
                     val y = if (h < ev.historySize) ev.getHistoricalY(idx, h) else ev.getY(idx)
                     val p = toPage(strokePage, x, y)
+                    // Interpole entre deux événements pour ne rien laisser passer
+                    val last = eraserPos
+                    if (last != null) {
+                        val d = hypot(p[0] - last[0], p[1] - last[1])
+                        val step = max(2f, (if (ws.eraseArea) ws.eraserR() else 12f) * 0.6f)
+                        val n = (d / step).toInt()
+                        for (k in 1..n) { val f = k / (n + 1f); eraseAt(strokePage, last[0] + (p[0] - last[0]) * f, last[1] + (p[1] - last[1]) * f) }
+                    }
                     eraseAt(strokePage, p[0], p[1])
                 }
             }
