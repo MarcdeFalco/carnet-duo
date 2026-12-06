@@ -50,6 +50,16 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
     var dashed by mutableStateOf(false)
     var selectedShape by mutableStateOf<Pair<Int, Shape>?>(null)
     var draftPoly by mutableStateOf<Pair<Int, Shape>?>(null)
+    var pdfPageMode by mutableStateOf(nb.meta.pdfPageMode)
+    var pdfPage by mutableIntStateOf(0)
+    var recognizeShapes by mutableStateOf(true)
+
+    fun setPdfPageModeOn(on: Boolean) {
+        val keep = pdfView.centerPage()
+        pdfPageMode = on; nb.meta.pdfPageMode = on; saveMeta()
+        pdfView.relayoutPages()
+        pdfView.post { pdfView.scrollToPage(keep) }
+    }
     var canUndo by mutableStateOf(false)
     var canRedo by mutableStateOf(false)
     var selected by mutableStateOf<Pair<Int, NoteImage>?>(null)

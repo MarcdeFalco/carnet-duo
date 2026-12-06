@@ -60,8 +60,29 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
     // ================================================================ géométrie
     private fun count() = if (isPdf) ws.pdf?.pageCount ?: 0 else ws.nb.pages.size
     private fun aspect(i: Int) = if (isPdf) ws.pdf!!.aspects[i] else NOTE_ASPECT
-    private fun scale() = width * zoom / (PAGE_W + 2 * margin)
-    private fun docHeight() = if (tops.isEmpty()) 0f else tops.last() + PAGE_W * aspect(tops.lastIndex) + margin
+    /** PDF affiché page par page (page pleine) plutôt qu'en défilement continu. */
+    private val pageMode get() = isPdf && ws.pdfPageMode && count() > 0
+    private fun cur() = ws.pdfPage.coerceIn(0, max(0, count() - 1))
+    private fun visiblePages(): IntRange = if (pageMode) cur()..cur() else tops.indices
+    private fun top(i: Int) = if (pageMode) margin else tops[i]
+    private fun scale(): Float =
+        if (pageMode) minOf(width / (PAGE_W + 2 * margin), height / (PAGE_W * aspect(cur()) + 2 * margin)) * zoom
+        else width * zoom / (PAGE_W + 2 * margin)
+    private fun docHeight() = when {
+        pageMode -> PAGE_W * aspect(cur()) + 2 * margin
+        tops.isEmpty() -> 0f
+        else -> tops.last() + PAGE_W * aspect(tops.lastIndex) + margin
+    }
+
+    /** Mode page par page : affiche la page [i] en entier. */
+    fun goToPage(i: Int) {
+        if (count() == 0) return
+        ws.pdfPage = i.coerceIn(0, count() - 1)
+        scroller.forceFinished(true)
+        zoom = 1f; sx = 0f; sy = 0f
+        clampScroll()
+        invalidatePages()
+    }
 
     fun relayoutPages() {
         val n = count()
@@ -78,13 +99,14 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
         val s = scale()
         val cw = (PAGE_W + 2 * margin) * s
         sx = if (cw <= width) -(width - cw) / 2f else sx.coerceIn(0f, cw - width)
-        sy = sy.coerceIn(0f, max(0f, docHeight() * s - height))
+        val ch = docHeight() * s
+        sy = if (pageMode && ch <= height) -(height - ch) / 2f else sy.coerceIn(0f, max(0f, ch - height))
     }
 
     fun pageRect(i: Int, out: RectF): RectF {
         val s = scale()
         out.left = margin * s - sx
-        out.top = tops[i] * s - sy
+        out.top = top(i) * s - sy
         out.right = out.left + PAGE_W * s
         out.bottom = out.top + PAGE_W * aspect(i) * s
         return out
@@ -93,12 +115,12 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
     /** Matrice unités de page → écran. */
     fun pageMatrix(i: Int): Matrix {
         val s = scale()
-        return Matrix().apply { setScale(s, s); postTranslate(margin * s - sx, tops[i] * s - sy) }
+        return Matrix().apply { setScale(s, s); postTranslate(margin * s - sx, top(i) * s - sy) }
     }
 
     private val tmp = RectF()
     fun pageAt(x: Float, y: Float): Int {
-        for (i in tops.indices) {
+        for (i in visiblePages()) {
             pageRect(i, tmp)
             if (y >= tmp.top - gap * scale() / 2 && y <= tmp.bottom + gap * scale() / 2) return i
         }
@@ -107,20 +129,27 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
 
     private fun toPage(i: Int, x: Float, y: Float): FloatArray {
         val s = scale()
-        return floatArrayOf((x + sx) / s - margin, (y + sy) / s - tops[i])
+        return floatArrayOf((x + sx) / s - margin, (y + sy) / s - top(i))
     }
 
     fun centerPage(): Int {
+        if (pageMode) return cur()
         val p = pageAt(width / 2f, height / 2f)
         if (p >= 0) return p
         val docY = (height / 2f + sy) / scale()
         return tops.indexOfLast { it <= docY }.coerceAtLeast(0)
     }
 
-    fun visibleTopInPage(i: Int): Float = max(0f, sy / scale() - tops[i])
+    fun visibleTopInPage(i: Int): Float = max(0f, sy / scale() - top(i))
 
     fun scrollToPage(i: Int) {
         if (i !in tops.indices) return
+        if (pageMode) {
+            goToPage(i)
+            flashPage = i; flashStart = SystemClock.uptimeMillis()
+            postInvalidateOnAnimation()
+            return
+        }
         scroller.forceFinished(true)
         val target = (tops[i] - 10f) * scale()
         val maxY = max(0f, docHeight() * scale() - height)
@@ -176,7 +205,7 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
         override fun onDraw(c: Canvas) {
             viewRect.set(0f, 0f, width.toFloat(), height.toFloat())
             val r = RectF()
-            for (i in tops.indices) {
+            for (i in visiblePages()) {
                 pageRect(i, r)
                 if (r.bottom < 0 || r.top > height) continue
                 c.drawRect(r.left + 2, r.top + 3, r.right + 2, r.bottom + 3, shadow)
@@ -268,7 +297,7 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
     private val erasedShapes = ArrayList<Pair<Shape, Int>>()
     private var holdAnchor = floatArrayOf(0f, 0f)
     private val holdCheck = Runnable {
-        if (mode == Mode.INK && !isPdf && strokePen == Pen.PEN && holdShape == null) {
+        if (mode == Mode.INK && !isPdf && strokePen == Pen.PEN && holdShape == null && ws.recognizeShapes) {
             holdShape = recognize(poly.toFloatArray(), ws.shapeColor(), ws.shapeWidth())
             if (holdShape != null) { performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); invalidatePages() }
         }
@@ -366,7 +395,7 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                 strokeId = inProgress.startStroke(ev, stylusId, ws.brushFor(strokePen), toWorld, Matrix())
                 poly.clear(); poly.add(p[0]); poly.add(p[1])
                 holdAnchor = p; holdShape = null
-                if (!isPdf && strokePen == Pen.PEN) postDelayed(holdCheck, 550)
+                if (!isPdf && strokePen == Pen.PEN) postDelayed(holdCheck, 700)
             }
             Tool.ERASER -> { mode = Mode.ERASE; erased.clear(); erasedShapes.clear(); eraseAt(page, p[0], p[1]) }
             Tool.SHAPE -> {
@@ -424,7 +453,7 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                         holdAnchor = p
                         removeCallbacks(holdCheck)
                         if (holdShape != null) { holdShape = null; invalidatePages() }
-                        if (!isPdf && strokePen == Pen.PEN) postDelayed(holdCheck, 550)
+                        if (!isPdf && strokePen == Pen.PEN) postDelayed(holdCheck, 700)
                     }
                 }
             }
@@ -607,6 +636,13 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                 if (fingers.size >= 2) { pinchD0 = spread(); pinchZ0 = zoom }
                 if (fingers.isNotEmpty()) return
                 val dur = SystemClock.uptimeMillis() - gStart
+                val upX = ev.getX(ev.actionIndex) - lastTap[0]
+                val upY = ev.getY(ev.actionIndex) - lastTap[1]
+                if (pageMode && gMax == 1 && !zoomed && zoom <= 1.05f && abs(upX) > 120f && abs(upX) > 1.5f * abs(upY)) {
+                    goToPage(cur() + if (upX < 0) 1 else -1)
+                    vt?.recycle(); vt = null
+                    return
+                }
                 if (!zoomed && dur < 300 && gMoved < 24f * gMax) {
                     when (gMax) {
                         2 -> ws.undo()

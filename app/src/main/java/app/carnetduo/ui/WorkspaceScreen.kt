@@ -106,18 +106,45 @@ private fun Panes(ws: Workspace) {
             }
         if (portrait) {
             Column(Modifier.fillMaxSize()) {
-                AndroidView({ ws.pdfView }, Modifier.weight(pdfW).fillMaxWidth())
+                PdfPane(ws, Modifier.weight(pdfW).fillMaxWidth())
                 if (both) Box(divider.fillMaxWidth().height(14.dp)) { Grip(Modifier.align(Alignment.Center).size(48.dp, 5.dp)) }
                 AndroidView({ ws.notesView }, Modifier.weight(notesW).fillMaxWidth())
             }
         } else {
             Row(Modifier.fillMaxSize()) {
-                AndroidView({ ws.pdfView }, Modifier.weight(pdfW).fillMaxHeight())
+                PdfPane(ws, Modifier.weight(pdfW).fillMaxHeight())
                 if (both) Box(divider.fillMaxHeight().width(14.dp)) { Grip(Modifier.align(Alignment.Center).size(5.dp, 48.dp)) }
                 AndroidView({ ws.notesView }, Modifier.weight(notesW).fillMaxHeight())
             }
         }
     }
+}
+
+@Composable
+private fun PdfPane(ws: Workspace, modifier: Modifier) {
+    Box(modifier) {
+        AndroidView({ ws.pdfView }, Modifier.fillMaxSize())
+        val n = ws.pdf?.pageCount ?: 0
+        if (ws.pdfPageMode && n > 0) {
+            Row(
+                Modifier.align(Alignment.BottomCenter).padding(12.dp)
+                    .background(InkBlue.copy(alpha = 0.85f), RoundedCornerShape(24.dp)).padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                NavBtn("‹", ws.pdfPage > 0) { ws.pdfView.goToPage(ws.pdfPage - 1) }
+                Text("${ws.pdfPage + 1} / $n", color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(horizontal = 10.dp))
+                NavBtn("›", ws.pdfPage < n - 1) { ws.pdfView.goToPage(ws.pdfPage + 1) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NavBtn(label: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.size(52.dp).clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = if (enabled) Color.White else Color(0x66FFFFFF), fontSize = 30.sp) }
 }
 
 @Composable
@@ -208,6 +235,14 @@ private fun Toolbar(ws: Workspace, onBack: () -> Unit) {
                 }
                 HorizontalDivider()
                 DropdownMenuItem(text = { Text(if (ws.hasPdf) "Remplacer le PDF" else "Joindre un PDF") }, onClick = { menu = false; pickPdf.launch(arrayOf("application/pdf")) })
+                if (ws.hasPdf) DropdownMenuItem(
+                    text = { Text(if (ws.pdfPageMode) "PDF : passer en défilement continu" else "PDF : passer en page par page") },
+                    onClick = { menu = false; ws.setPdfPageModeOn(!ws.pdfPageMode) },
+                )
+                DropdownMenuItem(
+                    text = { Text((if (ws.recognizeShapes) "✓ " else "    ") + "Reconnaître les formes (stylet maintenu)") },
+                    onClick = { menu = false; ws.recognizeShapes = !ws.recognizeShapes },
+                )
                 DropdownMenuItem(text = { Text("Exporter les notes en PDF") }, onClick = { menu = false; export.launch("${ws.title} - notes.pdf") })
                 DropdownMenuItem(text = { Text("Renommer le cahier") }, onClick = { menu = false; renaming = true })
             }

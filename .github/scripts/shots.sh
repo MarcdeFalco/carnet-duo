@@ -81,7 +81,7 @@ shot 5-capture-collee
 
 # Contrôle de position : un trait horizontal épais doit apparaître exactement là où le stylet est passé
 tap_text "✎"
-X1=$((W*62/100)); X2=$((W*74/100)); Y=$((H*93/100))
+X1=$((W*62/100)); X2=$((W*74/100)); Y=$((H*80/100))
 adb shell input stylus swipe $X1 $Y $X2 $Y 500
 sleep 2
 shot 5b-controle-position

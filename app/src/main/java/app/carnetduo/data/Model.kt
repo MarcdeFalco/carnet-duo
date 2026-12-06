@@ -167,16 +167,18 @@ class NotebookMeta(
     var layout: Layout,
     var split: Float,
     var pageCount: Int,
+    var pdfPageMode: Boolean = true,
 ) {
     fun toJson() = JSONObject().put("id", id).put("title", title).put("subject", subject)
         .put("created", created).put("updated", updated).put("hasPdf", hasPdf).put("paper", paper.name)
-        .put("layout", layout.name).put("split", split.toDouble()).put("pageCount", pageCount)
+        .put("layout", layout.name).put("split", split.toDouble()).put("pageCount", pageCount).put("pdfPageMode", pdfPageMode)
 
     companion object {
         fun fromJson(o: JSONObject) = NotebookMeta(
             o.getString("id"), o.getString("title"), o.optString("subject"), o.getLong("created"),
             o.getLong("updated"), o.getBoolean("hasPdf"), Paper.valueOf(o.optString("paper", "GRID")),
             Layout.valueOf(o.optString("layout", "NOTES")), o.optDouble("split", 0.5).toFloat(), o.optInt("pageCount", 1),
+            o.optBoolean("pdfPageMode", true),
         )
     }
 }
