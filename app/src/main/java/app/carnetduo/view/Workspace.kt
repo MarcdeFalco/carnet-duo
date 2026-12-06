@@ -444,6 +444,22 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
         val meta = nb.meta
         io.execute { store.saveMeta(meta) }
     }
+    fun hasSelection() = selected != null || selectedShape != null || draftPoly != null || selNode != null || selEdge != null
+    fun clearSelection() {
+        if (draftPoly != null) finishPolygon()
+        select(null); selectShape(null); selNode = null; selEdge = null
+        notesView.invalidatePages()
+    }
+    /** Mode « spécial » dont on peut sortir par Retour (on revient au crayon). */
+    fun inSpecialTool() = tool == Tool.SHAPE || tool == Tool.GRAPH || tool == Tool.SNIP || tool == Tool.SELECT || tool == Tool.ERASER
+
+    /** Retour Android : désélectionne, puis quitte l'outil, sinon renvoie false (sortir du cahier). */
+    fun backStep(): Boolean {
+        if (hasSelection()) { clearSelection(); return true }
+        if (inSpecialTool()) { selectTool(Tool.PEN); message = null; return true }
+        return false
+    }
+
     fun saveNow() {
         main.removeCallbacks(saveRunnable)
         nb.meta.updated = System.currentTimeMillis()

@@ -70,7 +70,7 @@ fun WorkspaceScreen(store: Store, id: String, onBack: () -> Unit) {
     val ws = remember(id) { store.load(id)?.let { Workspace(context, store, it) } }
     if (ws == null) { LaunchedEffect(Unit) { onBack() }; return }
     DisposableEffect(ws) { onDispose { ws.close() } }
-    BackHandler { onBack() }
+    BackHandler { if (!ws.backStep()) { ws.saveNow(); onBack() } }
 
     Column(Modifier.fillMaxSize()) {
         Toolbar(ws, onBack)
@@ -128,14 +128,26 @@ private fun NotesPane(ws: Workspace, modifier: Modifier) {
     Box(modifier) {
         AndroidView({ ws.notesView }, Modifier.fillMaxSize())
         ws.graphTick
-        val any = ws.selected != null || ws.selectedShape != null || ws.draftPoly != null || ws.selectedNode() != null || ws.selectedEdge() != null
-        if (any) Row(
+        val sel = ws.selected != null || ws.selectedShape != null || ws.draftPoly != null || ws.selectedNode() != null || ws.selectedEdge() != null
+        val modeName = when (ws.tool) {
+            Tool.GRAPH -> "${ws.graphKind.glyph}  ${ws.graphKind.label}"
+            Tool.SHAPE -> "${ws.shapeKind.glyph}  ${ws.shapeKind.label}"
+            Tool.SELECT -> "✥  Déplacer"
+            Tool.ERASER -> "⌫  Gomme"
+            else -> null
+        }
+        if (sel || modeName != null) Row(
             Modifier.align(Alignment.TopCenter).padding(10.dp)
                 .shadow(6.dp, RoundedCornerShape(16.dp))
                 .background(Color.White, RoundedCornerShape(16.dp)).padding(6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            if (!sel && modeName != null) {
+                Text(modeName, color = InkBlue, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 10.dp))
+                Btn("✕ Retour au crayon") { ws.selectTool(Tool.PEN) }
+            }
+            if (sel) Btn("✕") { ws.clearSelection() }
             if (ws.selected != null) Button(onClick = { ws.deleteSelected() }) { Text("Supprimer la capture") }
             if (ws.selectedShape != null) Button(onClick = { ws.deleteSelected() }) { Text("Supprimer la forme") }
             ws.graphTick
@@ -160,6 +172,15 @@ private fun NotesPane(ws: Workspace, modifier: Modifier) {
 private fun PdfPane(ws: Workspace, modifier: Modifier) {
     Box(modifier) {
         AndroidView({ ws.pdfView }, Modifier.fillMaxSize())
+        if (ws.tool == Tool.SNIP) Row(
+            Modifier.align(Alignment.TopCenter).padding(10.dp)
+                .shadow(6.dp, RoundedCornerShape(16.dp))
+                .background(Color.White, RoundedCornerShape(16.dp)).padding(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("⬚  Capture", color = InkBlue, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 10.dp))
+            Btn("✕ Retour au crayon") { ws.selectTool(Tool.PEN) }
+        }
         val n = ws.pdf?.pageCount ?: 0
         if (ws.pdfPageMode && n > 0) {
             Row(
@@ -197,8 +218,8 @@ private fun Toolbar(ws: Workspace, onBack: () -> Unit) {
         Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Btn("←  Cahiers", onClick = { ws.saveNow(); onBack() })
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Btn("‹", onClick = { ws.saveNow(); onBack() }, big = true)
             Text(ws.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(150.dp).padding(horizontal = 6.dp))
             Sep()
             Btn("✎", on = ws.tool == Tool.PEN, big = true) { ws.selectTool(Tool.PEN) }
