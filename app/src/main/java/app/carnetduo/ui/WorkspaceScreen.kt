@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.ui.draw.shadow
 import app.carnetduo.view.GraphKind
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -109,14 +110,48 @@ private fun Panes(ws: Workspace) {
             Column(Modifier.fillMaxSize()) {
                 PdfPane(ws, Modifier.weight(pdfW).fillMaxWidth())
                 if (both) Box(divider.fillMaxWidth().height(14.dp)) { Grip(Modifier.align(Alignment.Center).size(48.dp, 5.dp)) }
-                AndroidView({ ws.notesView }, Modifier.weight(notesW).fillMaxWidth())
+                NotesPane(ws, Modifier.weight(notesW).fillMaxWidth())
             }
         } else {
             Row(Modifier.fillMaxSize()) {
                 PdfPane(ws, Modifier.weight(pdfW).fillMaxHeight())
                 if (both) Box(divider.fillMaxHeight().width(14.dp)) { Grip(Modifier.align(Alignment.Center).size(5.dp, 48.dp)) }
-                AndroidView({ ws.notesView }, Modifier.weight(notesW).fillMaxHeight())
+                NotesPane(ws, Modifier.weight(notesW).fillMaxHeight())
             }
+        }
+    }
+}
+
+/** Volet des notes, avec une barre d'actions flottante pour l'élément sélectionné. */
+@Composable
+private fun NotesPane(ws: Workspace, modifier: Modifier) {
+    Box(modifier) {
+        AndroidView({ ws.notesView }, Modifier.fillMaxSize())
+        ws.graphTick
+        val any = ws.selected != null || ws.selectedShape != null || ws.draftPoly != null || ws.selectedNode() != null || ws.selectedEdge() != null
+        if (any) Row(
+            Modifier.align(Alignment.TopCenter).padding(10.dp)
+                .shadow(6.dp, RoundedCornerShape(16.dp))
+                .background(Color.White, RoundedCornerShape(16.dp)).padding(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (ws.selected != null) Button(onClick = { ws.deleteSelected() }) { Text("Supprimer la capture") }
+            if (ws.selectedShape != null) Button(onClick = { ws.deleteSelected() }) { Text("Supprimer la forme") }
+            ws.graphTick
+            ws.selectedNode()?.let { n ->
+                if (ws.graphKind == GraphKind.AUTOMATON || n.initial) Btn("→ Initial", on = n.initial) { ws.toggleInitial() }
+                if (ws.graphKind == GraphKind.AUTOMATON || n.final) Btn("◎ Final", on = n.final) { ws.toggleFinal() }
+                Btn("−") { ws.resizeNode(1 / 1.2f) }
+                Btn("+") { ws.resizeNode(1.2f) }
+                Btn("Disposer en arbre") { ws.layoutSelectedTree() }
+                Button(onClick = { ws.deleteGraphSelection() }) { Text("Supprimer le nœud") }
+            }
+            ws.selectedEdge()?.let { e ->
+                Btn("→ Orientée", on = e.directed) { ws.toggleDirected() }
+                Button(onClick = { ws.deleteGraphSelection() }) { Text("Supprimer l'arête") }
+            }
+            if (ws.draftPoly != null) Button(onClick = { ws.finishPolygon() }) { Text("Terminer le polygone") }
         }
     }
 }
@@ -229,24 +264,6 @@ private fun Toolbar(ws: Workspace, onBack: () -> Unit) {
             Sep()
             Btn("↶", enabled = ws.canUndo, big = true) { ws.undo() }
             Btn("↷", enabled = ws.canRedo, big = true) { ws.redo() }
-            if (ws.selected != null) Button(onClick = { ws.deleteSelected() }) { Text("Supprimer la capture") }
-            if (ws.selectedShape != null) Button(onClick = { ws.deleteSelected() }) { Text("Supprimer la forme") }
-            ws.graphTick
-            ws.selectedNode()?.let { n ->
-                Sep()
-                if (ws.graphKind == GraphKind.AUTOMATON || n.initial) Btn("→ Initial", on = n.initial) { ws.toggleInitial() }
-                if (ws.graphKind == GraphKind.AUTOMATON || n.final) Btn("◎ Final", on = n.final) { ws.toggleFinal() }
-                Btn("−") { ws.resizeNode(1 / 1.2f) }
-                Btn("+") { ws.resizeNode(1.2f) }
-                Btn("Disposer en arbre") { ws.layoutSelectedTree() }
-                Button(onClick = { ws.deleteGraphSelection() }) { Text("Supprimer le nœud") }
-            }
-            ws.selectedEdge()?.let { e ->
-                Sep()
-                Btn("→ Orientée", on = e.directed) { ws.toggleDirected() }
-                Button(onClick = { ws.deleteGraphSelection() }) { Text("Supprimer l'arête") }
-            }
-            if (ws.draftPoly != null) Button(onClick = { ws.finishPolygon() }) { Text("Terminer le polygone") }
             if (ws.hasPdf) {
                 Sep()
                 Btn("PDF", on = ws.layout == Layout.PDF) { ws.setLayoutMode(Layout.PDF) }
