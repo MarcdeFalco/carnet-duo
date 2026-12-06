@@ -239,6 +239,7 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
             pdf.request(i, r.width().toInt()) { invalidate() }
             drawStrokes(c, i, r, ws.nb.annots(i))
             if (holdShape != null && strokePage == i) drawShape(c, holdShape!!, pageMatrix(i), 0xFFE0703A.toInt())
+            drawOverlay(c, i)
         }
 
         private fun drawNotePage(c: Canvas, i: Int, r: RectF) {
@@ -293,6 +294,7 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                 ws.selEdge?.takeIf { it.first == i }?.second,
                 if (strokePage == i && gAct == GAct.EDGE) gDraft?.let { d -> gNode?.let { it to d } } else null,
             )
+            drawOverlay(c, i)
             c.restore()
         }
 
@@ -304,16 +306,16 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
             // Surligneur en mode « produit » : le texte dessous reste net et noir
             if (list.any { it.pen == Pen.HIGHLIGHTER }) {
                 c.saveLayer(r, multiply)
-                for (it in list) if (it.pen == Pen.HIGHLIGHTER) ws.drawInk(c, it.stroke, m)
+                for (it in list) if (it.pen == Pen.HIGHLIGHTER) ws.drawInk(c, it.stroke, matFor(i, it, m))
                 c.restore()
             }
-            for (it in list) if (it.pen == Pen.PEN) ws.drawInk(c, it.stroke, m)
+            for (it in list) if (it.pen == Pen.PEN) ws.drawInk(c, it.stroke, matFor(i, it, m))
             c.restore()
         }
     }
 
     // ================================================================ entrées
-    private enum class Mode { INK, ERASE, SNIP, MOVE, RESIZE, SHAPE_NEW, SHAPE_MOVE, SHAPE_HANDLE, SHAPE_SCALE, SHAPE_ROTATE, GRAPH }
+    private enum class Mode { INK, ERASE, SNIP, MOVE, RESIZE, SHAPE_NEW, SHAPE_MOVE, SHAPE_HANDLE, SHAPE_SCALE, SHAPE_ROTATE, GRAPH, LASSO, LASSO_MOVE }
     private var pivot = floatArrayOf(0f, 0f)
     private var startMeasure = 0f
 
@@ -450,8 +452,9 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                 if (canRecognize()) postDelayed(holdCheck, 700)
             }
             Tool.ERASER -> {
-                mode = Mode.ERASE; erased.clear(); erasedShapes.clear()
-                gBefore = if (!isPdf) ws.nb.pages[page].graphSnapshot() else null; gErased = false
+                mode = Mode.ERASE; eraseChanged = false
+                if (isPdf) { eraseBeforeAnn = ws.nb.annots(page).toList(); eraseBeforePage = null }
+                else { eraseBeforePage = ws.nb.pages[page].snap(); eraseBeforeAnn = null }
                 eraseAt(page, p[0], p[1])
             }
             Tool.GRAPH -> {
@@ -483,10 +486,20 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
             }
             Tool.SELECT -> {
                 if (isPdf) { stylusId = -1; return }
+                ws.lasso?.let { l ->
+                    if (l.page == page && lassoBox(l).contains(p[0], p[1])) {
+                        mode = Mode.LASSO_MOVE; lassoStart = p; lassoD = floatArrayOf(0f, 0f); return
+                    }
+                    ws.lasso = null
+                }
                 if (grabShape(page, p)) return
                 val img = ws.nb.pages[page].images.lastOrNull { it.contains(p[0], p[1]) }
                     ?: ws.nb.pages[page].images.lastOrNull { hypot(p[0] - (it.x + it.w), p[1] - (it.y + it.h)) < 30f }
-                if (img == null) { ws.select(null); ws.selectShape(null); stylusId = -1; return }
+                if (img == null) {
+                    ws.select(null); ws.selectShape(null)
+                    mode = Mode.LASSO; lassoPts.clear(); lassoPts.add(p[0]); lassoPts.add(p[1])
+                    invalidatePages(); return
+                }
                 ws.select(page to img)
                 val corner = hypot(p[0] - (img.x + img.w), p[1] - (img.y + img.h)) < 40f
                 mode = if (corner) Mode.RESIZE else Mode.MOVE
@@ -564,6 +577,19 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                 if (sh.kind == ShapeKind.RECT || sh.kind == ShapeKind.ELLIPSE) { sh.normalize(); editHandle = handleIndexAfter(sh, p[0], p[1]) }
                 invalidatePages()
             }
+            Mode.LASSO -> {
+                for (h in 0..ev.historySize) {
+                    val x = if (h < ev.historySize) ev.getHistoricalX(idx, h) else ev.getX(idx)
+                    val y = if (h < ev.historySize) ev.getHistoricalY(idx, h) else ev.getY(idx)
+                    val p = toPage(strokePage, x, y); lassoPts.add(p[0]); lassoPts.add(p[1])
+                }
+                invalidatePages()
+            }
+            Mode.LASSO_MOVE -> {
+                val p = toPage(strokePage, ev.getX(idx), ev.getY(idx))
+                lassoD = floatArrayOf(p[0] - lassoStart[0], p[1] - lassoStart[1])
+                invalidatePages()
+            }
             Mode.MOVE, Mode.RESIZE -> {
                 val img = moveImg ?: return
                 val p = toPage(strokePage, ev.getX(idx), ev.getY(idx))
@@ -600,9 +626,11 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                 }
             }
             Mode.ERASE -> {
-                ws.removeStrokes(isPdf, strokePage, ArrayList(erased))
-                if (!isPdf) ws.removeShapes(strokePage, ArrayList(erasedShapes))
-                if (gErased) gBefore?.let { ws.graphChanged(strokePage, it) }
+                eraserPos = null
+                if (eraseChanged) {
+                    eraseBeforePage?.let { ws.pageChanged(strokePage, it) }
+                    eraseBeforeAnn?.let { ws.annotsChanged(strokePage, it) }
+                }
             }
             Mode.SHAPE_NEW -> {
                 val sh = newShape
@@ -621,6 +649,19 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                 ws.makeSnip(strokePage, snipRect())
             }
             Mode.MOVE, Mode.RESIZE -> moveImg?.let { ws.moveImage(it, moveFrom) }
+            Mode.LASSO -> {
+                if (!cancel && lassoPts.size >= 6) {
+                    val l = lassoPick(strokePage, ws.nb.pages[strokePage], lassoPts.toFloatArray())
+                    ws.lasso = if (l.isEmpty()) null else l
+                    if (l.isEmpty()) ws.message = "Rien dans la zone entourée."
+                }
+                lassoPts.clear()
+            }
+            Mode.LASSO_MOVE -> {
+                val d = lassoD
+                lassoD = floatArrayOf(0f, 0f)
+                if (!cancel && (d[0] != 0f || d[1] != 0f)) ws.moveLasso(d[0], d[1])
+            }
             null -> {}
         }
         mode = null; stylusId = -1; strokeId = null; moveImg = null; editShape = null
@@ -636,37 +677,54 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
         inProgress.removeFinishedStrokes(strokes.keys)
     }
 
+    private var eraseBeforePage: PageSnap? = null
+    private var eraseBeforeAnn: List<InkItem>? = null
+    private var eraseChanged = false
+    private var eraserPos: FloatArray? = null
+
     private fun eraseAt(page: Int, x: Float, y: Float) {
+        val area = ws.eraseArea
+        val r = if (area) ws.eraserR() else 12f
+        eraserPos = floatArrayOf(x, y)
         val list = ws.strokesOf(isPdf, page)
         var changed = false
+        if (!isPdf) {
+            val shapes = ws.nb.pages[page].shapes
+            for (i in shapes.indices.reversed()) {
+                val sh = shapes[i]
+                if (distToOutline(sh, x, y) < r + sh.width / 2) {
+                    shapes.removeAt(i); changed = true
+                    if (area) list.addAll(shapeToInk(sh))
+                    if (ws.selectedShape?.second === sh) ws.selectShape(null)
+                }
+            }
+        }
         for (i in list.indices.reversed()) {
-            if (list[i].hit(x, y, 12f)) { erased.add(list[i] to i); list.removeAt(i); changed = true }
+            if (area) {
+                val parts = cutInk(list[i], x, y, r) ?: continue
+                list.removeAt(i); list.addAll(i, parts); changed = true
+            } else if (list[i].hit(x, y, r)) { list.removeAt(i); changed = true }
         }
         if (!isPdf) {
             val pg = ws.nb.pages[page]
             for (n in pg.nodes) {
-                val rm = n.label.filter { it.ink.hit(x - (n.x - it.ox), y - (n.y - it.oy), 12f) }
-                if (rm.isNotEmpty()) { n.label.removeAll(rm); gErased = true; changed = true }
+                val rm = n.label.filter { it.ink.hit(x - (n.x - it.ox), y - (n.y - it.oy), r) }
+                if (rm.isNotEmpty()) { n.label.removeAll(rm); changed = true }
             }
             val hitEdges = pg.edges.filter { e ->
                 val a = pg.node(e.from); val b = pg.node(e.to)
-                a != null && b != null && distToEdge(edgeGeom(e, a, b), x, y) < 10f
+                a != null && b != null && distToEdge(edgeGeom(e, a, b), x, y) < max(10f, r)
             }
-            if (hitEdges.isNotEmpty()) { pg.edges.removeAll(hitEdges); gErased = true; changed = true }
-            val hitNodes = pg.nodes.filter { abs(hypot(it.x - x, it.y - y) - it.r) < 8f }
+            if (hitEdges.isNotEmpty()) { pg.edges.removeAll(hitEdges); changed = true }
+            val hitNodes = pg.nodes.filter { abs(hypot(it.x - x, it.y - y) - it.r) < max(8f, r) }
             if (hitNodes.isNotEmpty()) {
                 val ids = hitNodes.map { it.id }.toSet()
                 pg.nodes.removeAll(hitNodes); pg.edges.removeAll { it.from in ids || it.to in ids }
-                gErased = true; changed = true
-            }
-            val shapes = ws.nb.pages[page].shapes
-            for (i in shapes.indices.reversed()) {
-                if (distToOutline(shapes[i], x, y) < 12f + shapes[i].width / 2) {
-                    erasedShapes.add(shapes[i] to i); shapes.removeAt(i); changed = true
-                }
+                changed = true
             }
         }
-        if (changed) invalidatePages()
+        if (changed) eraseChanged = true
+        invalidatePages()
     }
 
     // ---------------------------------------------------------------- doigts
@@ -775,7 +833,6 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
     private enum class GAct { NONE, NEW_NODE, MOVE_NODE, EDGE, BEND }
     private var gAct = GAct.NONE
     private var gBefore: Pair<List<GNode>, List<GEdge>>? = null
-    private var gErased = false
     private var gNode: GNode? = null
     private var gEdge: GEdge? = null
     private var gP0 = floatArrayOf(0f, 0f)
@@ -922,5 +979,54 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
         }
         val stroke = Stroke(ws.brushFor(Pen.HIGHLIGHTER), batch)
         ws.addStroke(isPdf, page, InkItem(Pen.HIGHLIGHTER, stroke, floatArrayOf(a[0], a[1], b[0], b[1])))
+    }
+
+    // ================================================================ lasso et curseur de gomme
+    private val lassoPts = ArrayList<Float>()
+    private var lassoStart = floatArrayOf(0f, 0f)
+    private var lassoD = floatArrayOf(0f, 0f)
+    private val lassoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 3f; color = 0xFF2F6FDE.toInt()
+        pathEffect = DashPathEffect(floatArrayOf(14f, 10f), 0f)
+    }
+    private val lassoFill = Paint().apply { color = 0x142F6FDE }
+    private val eraserPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f; color = 0xAA6F7685.toInt() }
+
+    private fun lassoBox(l: Lasso): RectF { val b = lassoBounds(l); val pad = 14f / scale(); b.inset(-pad, -pad); return b }
+
+    /** Matrice de dessin d'un trait : décalée s'il fait partie de la sélection qu'on déplace. */
+    private fun matFor(i: Int, item: InkItem, m: Matrix): Matrix {
+        val l = ws.lasso ?: return m
+        if (l.page != i || (lassoD[0] == 0f && lassoD[1] == 0f) || l.strokes.none { it === item }) return m
+        return Matrix(m).apply { preTranslate(lassoD[0], lassoD[1]) }
+    }
+
+    private fun drawOverlay(c: Canvas, i: Int) {
+        val m = pageMatrix(i)
+        if (mode == Mode.ERASE && strokePage == i && ws.eraseArea) eraserPos?.let { p ->
+            val q = floatArrayOf(p[0], p[1]); m.mapPoints(q)
+            c.drawCircle(q[0], q[1], ws.eraserR() * scale(), eraserPaint)
+        }
+        if (mode == Mode.LASSO && strokePage == i && lassoPts.size >= 4) {
+            val path = android.graphics.Path()
+            val q = FloatArray(lassoPts.size) { lassoPts[it] }; m.mapPoints(q)
+            path.moveTo(q[0], q[1]); var k = 2
+            while (k + 1 < q.size) { path.lineTo(q[k], q[k + 1]); k += 2 }
+            path.close()
+            c.drawPath(path, lassoFill); c.drawPath(path, lassoPaint)
+        }
+        val l = ws.lasso
+        if (l != null && l.page == i) {
+            val b = lassoBox(l); b.offset(lassoD[0], lassoD[1])
+            val sb = RectF(b); m.mapRect(sb)
+            c.drawRect(sb, lassoFill); c.drawRect(sb, lassoPaint)
+            if (lassoD[0] != 0f || lassoD[1] != 0f) {
+                // Aperçu du déplacement des formes, captures et nœuds
+                val mm = Matrix(m).apply { preTranslate(lassoD[0], lassoD[1]) }
+                for (sh in l.shapes) drawShape(c, sh, mm, 0xFF2F6FDE.toInt())
+                for (im in l.images) { val r = RectF(im.x, im.y, im.x + im.w, im.y + im.h); mm.mapRect(r); c.drawRect(r, lassoPaint) }
+                for (n in l.nodes) { val q = floatArrayOf(n.x, n.y); mm.mapPoints(q); c.drawCircle(q[0], q[1], n.r * scale(), lassoPaint) }
+            }
+        }
     }
 }

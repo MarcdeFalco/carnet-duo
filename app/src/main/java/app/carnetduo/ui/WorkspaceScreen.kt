@@ -30,6 +30,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.ui.draw.shadow
 import app.carnetduo.view.GraphKind
+import app.carnetduo.view.Clipboard
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
@@ -128,12 +129,12 @@ private fun NotesPane(ws: Workspace, modifier: Modifier) {
     Box(modifier) {
         AndroidView({ ws.notesView }, Modifier.fillMaxSize())
         ws.graphTick
-        val sel = ws.selected != null || ws.selectedShape != null || ws.draftPoly != null || ws.selectedNode() != null || ws.selectedEdge() != null
+        val sel = ws.lasso != null || ws.selected != null || ws.selectedShape != null || ws.draftPoly != null || ws.selectedNode() != null || ws.selectedEdge() != null
         val modeName = when (ws.tool) {
             Tool.GRAPH -> "${ws.graphKind.glyph}  ${ws.graphKind.label}"
             Tool.SHAPE -> "${ws.shapeKind.glyph}  ${ws.shapeKind.label}"
-            Tool.SELECT -> "✥  Déplacer"
-            Tool.ERASER -> "⌫  Gomme"
+            Tool.SELECT -> "✥  Sélection"
+            Tool.ERASER -> if (ws.eraseArea) "⌫  Gomme par zone" else "⌫  Gomme par trait"
             else -> null
         }
         if (sel || modeName != null) Row(
@@ -145,7 +146,15 @@ private fun NotesPane(ws: Workspace, modifier: Modifier) {
         ) {
             if (!sel && modeName != null) {
                 Text(modeName, color = InkBlue, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 10.dp))
+                if (ws.tool == Tool.SELECT && Clipboard.clip != null) Btn("Coller") { ws.paste() }
                 Btn("✕ Retour au crayon") { ws.selectTool(Tool.PEN) }
+            }
+            if (ws.lasso != null) {
+                Btn("Copier") { ws.copyLasso() }
+                Btn("Couper") { ws.cutLasso() }
+                Btn("Dupliquer") { ws.duplicateLasso() }
+                if (Clipboard.clip != null) Btn("Coller") { ws.paste() }
+                Button(onClick = { ws.deleteLasso() }) { Text("Supprimer") }
             }
             if (sel) Btn("✕") { ws.clearSelection() }
             if (ws.selected != null) Button(onClick = { ws.deleteSelected() }) { Text("Supprimer la capture") }
@@ -254,7 +263,20 @@ private fun Toolbar(ws: Workspace, onBack: () -> Unit) {
                     }
                 }
             }
-            Btn("⌫", on = ws.tool == Tool.ERASER, big = true) { ws.selectTool(Tool.ERASER) }
+            Box {
+                var eraserMenu by remember { mutableStateOf(false) }
+                Btn("⌫ ▾", on = ws.tool == Tool.ERASER, big = true) {
+                    if (ws.tool == Tool.ERASER) eraserMenu = true else ws.selectTool(Tool.ERASER)
+                }
+                DropdownMenu(expanded = eraserMenu, onDismissRequest = { eraserMenu = false }) {
+                    DropdownMenuItem(text = { Text((if (ws.eraseArea) "✓ " else "    ") + "Gomme par zone (efface seulement ce qu'elle touche)") }, onClick = { ws.eraseArea = true; eraserMenu = false })
+                    DropdownMenuItem(text = { Text((if (!ws.eraseArea) "✓ " else "    ") + "Gomme par trait (efface le trait entier)") }, onClick = { ws.eraseArea = false; eraserMenu = false })
+                    HorizontalDivider()
+                    listOf("Petite", "Moyenne", "Grande").forEachIndexed { i, label ->
+                        DropdownMenuItem(text = { Text((if (ws.eraserSize == i) "✓ " else "    ") + label) }, onClick = { ws.eraserSize = i; ws.eraseArea = true; eraserMenu = false })
+                    }
+                }
+            }
             if (ws.hasPdf) Btn("⬚", on = ws.tool == Tool.SNIP, big = true) { ws.selectTool(Tool.SNIP) }
             Btn("✥", on = ws.tool == Tool.SELECT, big = true) { ws.selectTool(Tool.SELECT) }
             Sep()

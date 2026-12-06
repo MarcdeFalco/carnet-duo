@@ -119,6 +119,33 @@ adb shell input stylus swipe $((W*58/100)) $((H*85/100)) $((W*76/100)) $((H*85/1
 sleep 2
 shot 6-formes
 
+# Gomme par zone : coupe verticale à travers les vagues et le ressort
+tap_text "⌫ ▾"
+adb shell input stylus swipe $((W*68/100)) $((H*26/100)) $((W*68/100)) $((H*90/100)) 900
+sleep 1
+# Lasso autour du cercle puis Dupliquer
+tap_text "✥"
+python3 - $((W*80/100)) $((H*60/100)) $((W*10/100)) <<'PY' > cmds.txt
+import math, sys
+cx, cy, r = map(float, sys.argv[1:4])
+pts = [(cx + r*math.cos(t/20*6.2832), cy + r*math.sin(t/20*6.2832)) for t in range(21)]
+out = [f"input stylus motionevent DOWN {int(pts[0][0])} {int(pts[0][1])}"]
+out += [f"input stylus motionevent MOVE {int(x)} {int(y)}" for x, y in pts[1:]]
+out += [f"input stylus motionevent UP {int(pts[-1][0])} {int(pts[-1][1])}"]
+print("; ".join(out))
+PY
+adb shell "$(cat cmds.txt)"
+sleep 2
+shot 6c-gomme-zone-et-lasso
+tap_text "Dupliquer"
+sleep 1
+adb shell "input stylus motionevent DOWN $((W*82/100)) $((H*62/100)); input stylus motionevent MOVE $((W*75/100)) $((H*68/100)); input stylus motionevent MOVE $((W*68/100)) $((H*74/100)); input stylus motionevent UP $((W*68/100)) $((H*74/100))"
+sleep 2
+shot 6d-duplique-deplace
+tap_text "✕ Retour au crayon"
+tap_text "✕"
+tap_text "✕ Retour au crayon"
+
 # Surligneur maintenu : doit devenir un trait droit horizontal
 tap_text "▬"
 adb shell "input stylus motionevent DOWN $((W*5/100)) $((H*45/100)); input stylus motionevent MOVE $((W*12/100)) $((H*45/100+6)); input stylus motionevent MOVE $((W*20/100)) $((H*45/100-5)); input stylus motionevent MOVE $((W*30/100)) $((H*45/100+4)); input stylus motionevent MOVE $((W*38/100)) $((H*45/100+2)); sleep 1.5; input stylus motionevent UP $((W*38/100)) $((H*45/100+2))"

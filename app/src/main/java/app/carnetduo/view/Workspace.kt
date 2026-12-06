@@ -41,6 +41,7 @@ enum class Tool { PEN, HIGHLIGHTER, SHAPE, GRAPH, ERASER, SNIP, SELECT }
 val PEN_COLORS = intArrayOf(0xFF1B1F3B.toInt(), 0xFF2457C5.toInt(), 0xFFC62F2F.toInt(), 0xFF1D8A4C.toInt(), 0xFF8A3FC4.toInt())
 val HL_COLORS = intArrayOf(0x55FFD400.toInt(), 0x5532D74B.toInt(), 0x5530A8FF.toInt(), 0x55FF4FA3.toInt(), 0x55FF8A00.toInt())
 val PEN_SIZES = floatArrayOf(1.4f, 2.2f, 3.2f, 4.5f, 6.5f, 9f, 13f)
+val ERASER_R = floatArrayOf(6f, 14f, 30f)
 val HL_SIZES = floatArrayOf(8f, 12f, 16f, 22f, 30f, 40f, 52f)
 
 /** État d'un cahier ouvert : outils, annuler/rétablir, sauvegarde, captures. */
@@ -136,7 +137,9 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
         if (t != Tool.SELECT) select(null)
         if (t != Tool.SELECT && t != Tool.SHAPE) selectShape(null)
         if (t != Tool.GRAPH && t != Tool.SELECT) { selNode = null; selEdge = null }
+        if (t != Tool.SELECT) lasso = null
         if (t == Tool.GRAPH) message = "Touche pour créer un nœud, glisse d'un nœud à un autre pour une arête (ou vers le vide pour un nouveau nœud). Écris les noms au stylo dans les nœuds."
+        if (t == Tool.SELECT) message = "Entoure au stylet ce que tu veux déplacer, copier ou dupliquer."
         if (t == Tool.SNIP) message = "Encadre au stylet une zone du PDF : elle sera copiée dans tes notes avec un lien vers la page."
     }
 
@@ -444,10 +447,111 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
         val meta = nb.meta
         io.execute { store.saveMeta(meta) }
     }
-    fun hasSelection() = selected != null || selectedShape != null || draftPoly != null || selNode != null || selEdge != null
+    // ------------------------------------------------------------ gomme par zone
+    var eraseArea by mutableStateOf(true)
+    var eraserSize by mutableIntStateOf(1)
+    fun eraserR() = ERASER_R[eraserSize]
+
+    private fun dropSelections() { lasso = null; selected = null; selectedShape = null; selNode = null; selEdge = null }
+
+    /** Enregistre une modification quelconque d'une page de notes (annulable). */
+    fun pageChanged(page: Int, before: PageSnap) {
+        val pg = nb.pages[page]
+        val after = pg.snap()
+        push(Act(undo = { pg.restore(before); dropSelections() }, redo = { pg.restore(after); dropSelections() }))
+        if (page == nb.pages.lastIndex && (pg.strokes.isNotEmpty() || pg.nodes.isNotEmpty())) addNotePage()
+        notesView.invalidatePages()
+    }
+
+    fun annotsChanged(page: Int, before: List<InkItem>) {
+        val list = nb.annots(page)
+        val after = list.toList()
+        push(Act(undo = { list.clear(); list.addAll(before) }, redo = { list.clear(); list.addAll(after) }))
+    }
+
+    // ------------------------------------------------------------ lasso, copier / coller
+    var lasso by mutableStateOf<Lasso?>(null)
+
+    private fun clipOf(l: Lasso): Clip {
+        val pg = nb.pages[l.page]
+        val ids = l.nodes.map { it.id }.toSet()
+        return Clip(
+            l.strokes.toList(), l.shapes.map { it.dup() },
+            l.images.mapNotNull { im -> image(im.id)?.let { b -> im.dup() to b.copy(b.config ?: Bitmap.Config.ARGB_8888, false) } },
+            l.nodes.map { it.copy() }, pg.edges.filter { it.from in ids && it.to in ids }.map { it.copy() },
+            nb.meta.id, l.page,
+        )
+    }
+
+    fun copyLasso() { val l = lasso ?: return; Clipboard.clip = clipOf(l); message = "Copié. Utilise « Coller » dans ce cahier ou un autre." }
+    fun cutLasso() { val l = lasso ?: return; Clipboard.clip = clipOf(l); deleteLasso(); message = "Coupé. Utilise « Coller » pour le replacer." }
+    fun duplicateLasso() { val l = lasso ?: return; pasteClip(clipOf(l), l.page, 30f, 30f) }
+
+    fun deleteLasso() {
+        val l = lasso ?: return
+        val pg = nb.pages[l.page]
+        val before = pg.snap()
+        pg.strokes.removeAll { s -> l.strokes.any { it === s } }
+        pg.shapes.removeAll { s -> l.shapes.any { it === s } }
+        pg.images.removeAll { s -> l.images.any { it === s } }
+        val ids = l.nodes.map { it.id }.toSet()
+        pg.nodes.removeAll { it.id in ids }; pg.edges.removeAll { it.from in ids || it.to in ids }
+        lasso = null
+        pageChanged(l.page, before)
+    }
+
+    fun moveLasso(dx: Float, dy: Float) {
+        val l = lasso ?: return
+        val pg = nb.pages[l.page]
+        val before = pg.snap()
+        for (i in l.strokes.indices) {
+            val o = l.strokes[i]; val n = translated(o, dx, dy)
+            val k = pg.strokes.indexOfFirst { it === o }
+            if (k >= 0) pg.strokes[k] = n
+            l.strokes[i] = n
+        }
+        l.shapes.forEach { translate(it, dx, dy) }
+        l.images.forEach { it.x += dx; it.y += dy }
+        l.nodes.forEach { it.x += dx; it.y += dy }
+        pageChanged(l.page, before)
+        lasso = l
+    }
+
+    fun paste() {
+        val c = Clipboard.clip ?: return
+        val page = notesView.centerPage().coerceIn(0, nb.pages.lastIndex)
+        if (c.sourceNb == nb.meta.id && c.sourcePage == page) { pasteClip(c, page, 30f, 30f); return }
+        val b = lassoBounds(Lasso(page, c.strokes.toMutableList(), c.shapes.toMutableList(), c.images.map { it.first }.toMutableList(), c.nodes.toMutableList()))
+        val top = notesView.visibleTopInPage(page)
+        val dy = if (b.top < top || b.top > top + 700f) top + 60f - b.top else 0f
+        pasteClip(c, page, 0f, dy)
+    }
+
+    private fun pasteClip(c: Clip, page: Int, dx: Float, dy: Float) {
+        val pg = nb.pages[page]
+        val before = pg.snap()
+        val strokes = c.strokes.map { translated(it, dx, dy) }
+        val shapes = c.shapes.map { it.dup().also { s -> translate(s, dx, dy) } }
+        val imgs = c.images.map { (im, bmp) ->
+            val id = newId()
+            images.put(id, bmp)
+            io.execute { store.saveImage(nb.meta.id, id, bmp) }
+            im.dup(id).also { it.x += dx; it.y += dy }
+        }
+        val idMap = c.nodes.associate { it.id to newId() }
+        val nodes = c.nodes.map { it.moved(idMap.getValue(it.id), dx, dy) }
+        val edges = c.edges.map { it.relinked(newId(), idMap.getValue(it.from), idMap.getValue(it.to)) }
+        pg.strokes.addAll(strokes); pg.shapes.addAll(shapes); pg.images.addAll(imgs); pg.nodes.addAll(nodes); pg.edges.addAll(edges)
+        if (tool != Tool.SELECT) selectTool(Tool.SELECT)
+        lasso = Lasso(page, strokes.toMutableList(), shapes.toMutableList(), imgs.toMutableList(), nodes.toMutableList())
+        pageChanged(page, before)
+        message = "Collé : fais glisser le cadre au stylet pour le placer."
+    }
+
+    fun hasSelection() = lasso != null || selected != null || selectedShape != null || draftPoly != null || selNode != null || selEdge != null
     fun clearSelection() {
         if (draftPoly != null) finishPolygon()
-        select(null); selectShape(null); selNode = null; selEdge = null
+        select(null); selectShape(null); selNode = null; selEdge = null; lasso = null
         notesView.invalidatePages()
     }
     /** Mode « spécial » dont on peut sortir par Retour (on revient au crayon). */
