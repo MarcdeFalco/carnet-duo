@@ -28,6 +28,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.Checkbox
 import androidx.compose.ui.draw.shadow
@@ -78,6 +80,8 @@ fun WorkspaceScreen(store: Store, id: String, onBack: () -> Unit) {
     val hostView = androidx.compose.ui.platform.LocalView.current
     DisposableEffect(ws) { ws.attachOnyx(hostView.rootView); onDispose { ws.close() } }
     ws.plotDraft?.let { d -> PlotDialog(ws, d) }
+    if (ws.stickerNaming) NameDialog(ws, "Enregistrer comme sticker", "") { name -> ws.stickerNaming = false; if (name != null) ws.saveLassoAsSticker(name) }
+    if (ws.stickersOpen) StickersDialog(ws)
     LaunchedEffect(ws.tool, ws.width, ws.penColor, ws.hlColor, ws.layout, ws.split) { ws.updateOnyx() }
     BackHandler { if (!ws.backStep()) { ws.saveNow(); onBack() } }
 
@@ -148,6 +152,7 @@ private fun NotesPane(ws: Workspace, modifier: Modifier) {
         val canPaste = Clipboard.clip != null
         if (sel || modeName != null || canPaste) Row(
             Modifier.align(Alignment.TopCenter).padding(10.dp).onyxExclude(ws, "bar" + ws.hashCode())
+                .horizontalScroll(rememberScrollState())
                 .then(if (Prefs.eInk) Modifier.border(2.dp, Color.Black, RoundedCornerShape(16.dp)) else Modifier.shadow(6.dp, RoundedCornerShape(16.dp)))
                 .background(Color.White, RoundedCornerShape(16.dp)).padding(6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -167,6 +172,7 @@ private fun NotesPane(ws: Workspace, modifier: Modifier) {
                 Btn("Copier") { ws.copyLasso() }
                 Btn("Couper") { ws.cutLasso() }
                 Btn("Dupliquer") { ws.duplicateLasso() }
+                Btn("★ Sticker") { ws.stickerNaming = true }
                 if (Clipboard.clip != null) Btn("Coller") { ws.paste() }
                 Button(onClick = { ws.deleteLasso() }) { Text("Supprimer") }
             }
@@ -295,6 +301,7 @@ private fun Toolbar(ws: Workspace, onBack: () -> Unit) {
                 }
             }
             Btn("f(x)") { ws.newPlot() }
+            Btn("★", big = true) { ws.stickersOpen = true }
             if (ws.hasPdf) Btn("⬚", on = ws.tool == Tool.SNIP, big = true) { ws.selectTool(Tool.SNIP) }
             Btn("✥ Sélection", on = ws.tool == Tool.SELECT) { ws.selectTool(Tool.SELECT) }
             Sep()
@@ -475,3 +482,72 @@ private fun PlotDialog(ws: Workspace, d: app.carnetduo.data.Plot) {
 }
 
 private fun fmtNum(v: Double) = if (v == Math.rint(v)) v.toLong().toString() else v.toString()
+
+
+@Composable
+private fun NameDialog(ws: Workspace, title: String, initial: String, done: (String?) -> Unit) {
+    OnyxPause(ws)
+    var t by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = { done(null) },
+        title = { Text(title) },
+        text = { OutlinedTextField(t, { t = it }, label = { Text("Nom") }, placeholder = { Text("ex. Pendule, Automate a*b") }, singleLine = true) },
+        confirmButton = { TextButton(onClick = { done(t.trim().ifEmpty { "Sticker" }) }) { Text("OK") } },
+        dismissButton = { TextButton(onClick = { done(null) }) { Text("Annuler") } },
+    )
+}
+
+/** Bibliothèque de stickers : toucher un sticker le place dans la page de notes visible. */
+@Composable
+private fun StickersDialog(ws: Workspace) {
+    OnyxPause(ws)
+    val ctx = LocalContext.current
+    val items = remember(ws.stickerVersion) { app.carnetduo.view.Stickers.list(ctx) }
+    var renaming by remember { mutableStateOf<app.carnetduo.view.StickerInfo?>(null) }
+    androidx.compose.ui.window.Dialog(onDismissRequest = { ws.stickersOpen = false }) {
+        Column(
+            Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(18.dp)).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Stickers", fontWeight = FontWeight.SemiBold, fontSize = 20.sp, modifier = Modifier.weight(1f))
+                Btn("✕") { ws.stickersOpen = false }
+            }
+            if (items.isEmpty()) Text(
+                "Aucun sticker pour l'instant. Avec l'outil ✥ Sélection, entoure un dessin, puis touche « ★ Sticker » pour l'ajouter ici. " +
+                    "Il sera disponible dans tous les cahiers.",
+                color = Color(0xFF6F7685),
+            )
+            else androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(150.dp),
+                modifier = Modifier.heightIn(max = 520.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(items.size) { i ->
+                    val st = items[i]
+                    val bmp = remember(st.id, ws.stickerVersion) { android.graphics.BitmapFactory.decodeFile(st.preview.path)?.asImageBitmap() }
+                    Column(
+                        Modifier.border(1.dp, Color(0xFFD3CFC5), RoundedCornerShape(12.dp)).padding(6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(Modifier.fillMaxWidth().height(110.dp).clickable { ws.placeSticker(st.id) }, contentAlignment = Alignment.Center) {
+                            if (bmp != null) androidx.compose.foundation.Image(bmp, st.name, Modifier.fillMaxSize())
+                        }
+                        Text(st.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+                        Row {
+                            Btn("Renommer") { renaming = st }
+                            Btn("✕") { app.carnetduo.view.Stickers.delete(ctx, st.id); ws.stickerVersion++ }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    renaming?.let { st ->
+        NameDialog(ws, "Renommer le sticker", st.name) { name ->
+            if (name != null) { app.carnetduo.view.Stickers.rename(ctx, st.id, name); ws.stickerVersion++ }
+            renaming = null
+        }
+    }
+}

@@ -566,7 +566,7 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                 val pls = ws.nb.pages[page].plots
                 val pl = pls.lastOrNull { hypot(p[0] - (it.x + it.w), p[1] - (it.y + it.h)) < 30f } ?: pls.lastOrNull { it.contains(p[0], p[1]) }
                 if (pl != null) {
-                    ws.select(null); ws.selectShape(null)
+                    ws.clearSelection()
                     ws.selectedPlot = page to pl
                     mode = Mode.PLOT
                     plotDrag = PlotDrag(pl, p, RectF(pl.x, pl.y, pl.x + pl.w, pl.y + pl.h),

@@ -141,7 +141,7 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
         tool = t
         if (t != Tool.SELECT) select(null)
         if (t != Tool.SELECT && t != Tool.SHAPE) selectShape(null)
-        if (t != Tool.GRAPH && t != Tool.SELECT) { selNode = null; selEdge = null }
+        if (t != Tool.GRAPH) { selNode = null; selEdge = null }
         if (t != Tool.SELECT) { lasso = null; selectedPlot = null }
         if (t == Tool.GRAPH) message = "Touche pour créer un nœud, glisse d'un nœud à un autre pour une arête (ou vers le vide pour un nouveau nœud). Écris les noms au stylo dans les nœuds."
         main.post { updateOnyx() }
@@ -470,6 +470,7 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
     private var plotDraftIsNew = false
 
     fun newPlot() {
+        clearSelection()
         plotDraftIsNew = true
         plotDraft = app.carnetduo.data.Plot("", 0f, 0f, 560f, 400f, -5.0, 5.0, -5.0, 5.0, true, mutableListOf("sin(x)"))
     }
@@ -481,7 +482,7 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
             val page = notesView.centerPage().coerceIn(0, nb.pages.lastIndex)
             val pg = nb.pages[page]
             val before = pg.snap()
-            val y = (notesView.visibleTopInPage(page) + 60f).coerceIn(20f, PAGE_W * NOTE_ASPECT - d.h - 20f)
+            val y = (notesView.visibleTopInPage(page) + 130f).coerceIn(20f, PAGE_W * NOTE_ASPECT - d.h - 20f)
             val p = d.dup(newId()).also { it.x = (PAGE_W - it.w) / 2; it.y = y }
             pg.plots.add(p)
             if (layout == Layout.PDF) setLayoutMode(Layout.SPLIT)
@@ -604,6 +605,49 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
         lasso = Lasso(page, strokes.toMutableList(), shapes.toMutableList(), imgs.toMutableList(), nodes.toMutableList(), plots.toMutableList())
         pageChanged(page, before)
         message = "Collé : fais glisser le cadre au stylet pour le placer."
+    }
+
+    // ------------------------------------------------------------ stickers
+    var stickersOpen by mutableStateOf(false)
+    var stickerNaming by mutableStateOf(false)
+    var stickerVersion by mutableIntStateOf(0)
+
+    /** Aperçu d'un contenu copié (pour la bibliothèque de stickers). */
+    fun renderClip(c: Clip, maxPx: Int = 360): Bitmap {
+        val b = lassoBounds(Lasso(0, c.strokes.toMutableList(), c.shapes.toMutableList(), c.images.map { it.first }.toMutableList(), c.nodes.toMutableList(), c.plots.toMutableList()))
+        val pad = 10f
+        val bw = b.width() + 2 * pad; val bh = b.height() + 2 * pad
+        val k = maxPx / maxOf(bw, bh, 1f)
+        val bmp = Bitmap.createBitmap(maxOf(1, (bw * k).toInt()), maxOf(1, (bh * k).toInt()), Bitmap.Config.ARGB_8888)
+        val cv = Canvas(bmp)
+        cv.drawColor(android.graphics.Color.WHITE)
+        val m = Matrix().apply { setTranslate(pad - b.left, pad - b.top); postScale(k, k) }
+        for ((im, ib) in c.images) { val r = RectF(im.x, im.y, im.x + im.w, im.y + im.h); m.mapRect(r); cv.drawBitmap(ib, null, r, null) }
+        c.plots.forEach { drawPlot(cv, it, m, app.carnetduo.Prefs.eInk, app.carnetduo.Prefs.handDrawn) }
+        c.strokes.filter { it.pen == Pen.HIGHLIGHTER }.forEach { drawInk(cv, it.stroke, m) }
+        c.strokes.filter { it.pen == Pen.PEN }.forEach { drawInk(cv, it.stroke, m) }
+        c.shapes.forEach { drawShape(cv, it, m) }
+        if (c.nodes.isNotEmpty()) drawGraph(cv, NotePage(paper, nodes = c.nodes.toMutableList(), edges = c.edges.toMutableList()), m, { st, mm -> drawInk(cv, st, mm) })
+        return bmp
+    }
+
+    fun saveLassoAsSticker(name: String) {
+        val l = lasso ?: return
+        val c = clipOf(l)
+        runCatching { Stickers.save(context, c, name.ifBlank { "Sticker" }, renderClip(c)) }
+            .onSuccess { stickerVersion++; message = "Sticker « $name » enregistré : bouton ★ pour le réutiliser dans n'importe quel cahier." }
+            .onFailure { message = "Impossible d'enregistrer le sticker." }
+    }
+
+    fun placeSticker(id: String) {
+        val c = Stickers.load(context, id) ?: run { message = "Sticker illisible."; return }
+        stickersOpen = false
+        if (layout == Layout.PDF) setLayoutMode(Layout.SPLIT)
+        val page = notesView.centerPage().coerceIn(0, nb.pages.lastIndex)
+        val b = lassoBounds(Lasso(page, c.strokes.toMutableList(), c.shapes.toMutableList(), c.images.map { it.first }.toMutableList(), c.nodes.toMutableList(), c.plots.toMutableList()))
+        val dx = (PAGE_W - b.width()) / 2 - b.left
+        val dy = notesView.visibleTopInPage(page) + 80f - b.top
+        pasteClip(c, page, dx, dy)
     }
 
     fun hasSelection() = selectedPlot != null || lasso != null || selected != null || selectedShape != null || draftPoly != null || selNode != null || selEdge != null

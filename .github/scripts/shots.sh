@@ -209,6 +209,30 @@ sleep 1
 tap_text "Tracer"
 sleep 2
 shot 10-graphe-fonction
+# Sticker : lasso autour du graphe, enregistrement, bibliothèque
+python3 - $((W*77/100)) $((H*36/100)) $((W*17/100)) <<'PY' > cmds.txt
+import math, sys
+cx, cy, r = map(float, sys.argv[1:4])
+pts = [(cx + r*math.cos(t/24*6.2832), cy + r*0.75*math.sin(t/24*6.2832)) for t in range(25)]
+out = [f"input stylus motionevent DOWN {int(pts[0][0])} {int(pts[0][1])}"]
+out += [f"input stylus motionevent MOVE {int(x)} {int(y)}" for x, y in pts[1:]]
+out += [f"input stylus motionevent UP {int(pts[-1][0])} {int(pts[-1][1])}"]
+print("; ".join(out))
+PY
+tap_text "✕"
+adb shell "$(cat cmds.txt)"
+sleep 2
+shot 10b-lasso-graphe
+tap_text "★ Sticker"
+sleep 1
+adb shell input text "Parabole"
+tap_text "OK"
+sleep 1
+tap_text "★"
+sleep 2
+shot 12-stickers
+adb shell input keyevent KEYCODE_BACK
+sleep 1
 tap_text "⋯"
 tap_text "    Formes et graphes façon main levée"
 sleep 2
