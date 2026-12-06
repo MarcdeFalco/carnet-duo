@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
+import app.carnetduo.view.GraphKind
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
@@ -183,6 +184,20 @@ private fun Toolbar(ws: Workspace, onBack: () -> Unit) {
                     DropdownMenuItem(text = { Text((if (ws.dashed) "✓ " else "    ") + "Pointillés") }, onClick = { ws.toggleDashed(); shapesMenu = false })
                 }
             }
+            Box {
+                var graphMenu by remember { mutableStateOf(false) }
+                Btn(ws.graphKind.glyph + " ▾", on = ws.tool == Tool.GRAPH, big = true) {
+                    if (ws.tool == Tool.GRAPH) graphMenu = true else ws.selectTool(Tool.GRAPH)
+                }
+                DropdownMenu(expanded = graphMenu, onDismissRequest = { graphMenu = false }) {
+                    GraphKind.entries.forEach { k ->
+                        DropdownMenuItem(
+                            text = { Text((if (ws.graphKind == k) "✓ " else "    ") + "${k.glyph}   ${k.label}") },
+                            onClick = { ws.graphKind = k; graphMenu = false },
+                        )
+                    }
+                }
+            }
             Btn("⌫", on = ws.tool == Tool.ERASER, big = true) { ws.selectTool(Tool.ERASER) }
             if (ws.hasPdf) Btn("⬚", on = ws.tool == Tool.SNIP, big = true) { ws.selectTool(Tool.SNIP) }
             Btn("✥", on = ws.tool == Tool.SELECT, big = true) { ws.selectTool(Tool.SELECT) }
@@ -216,6 +231,21 @@ private fun Toolbar(ws: Workspace, onBack: () -> Unit) {
             Btn("↷", enabled = ws.canRedo, big = true) { ws.redo() }
             if (ws.selected != null) Button(onClick = { ws.deleteSelected() }) { Text("Supprimer la capture") }
             if (ws.selectedShape != null) Button(onClick = { ws.deleteSelected() }) { Text("Supprimer la forme") }
+            ws.graphTick
+            ws.selectedNode()?.let { n ->
+                Sep()
+                if (ws.graphKind == GraphKind.AUTOMATON || n.initial) Btn("→ Initial", on = n.initial) { ws.toggleInitial() }
+                if (ws.graphKind == GraphKind.AUTOMATON || n.final) Btn("◎ Final", on = n.final) { ws.toggleFinal() }
+                Btn("−") { ws.resizeNode(1 / 1.2f) }
+                Btn("+") { ws.resizeNode(1.2f) }
+                Btn("Disposer en arbre") { ws.layoutSelectedTree() }
+                Button(onClick = { ws.deleteGraphSelection() }) { Text("Supprimer le nœud") }
+            }
+            ws.selectedEdge()?.let { e ->
+                Sep()
+                Btn("→ Orientée", on = e.directed) { ws.toggleDirected() }
+                Button(onClick = { ws.deleteGraphSelection() }) { Text("Supprimer l'arête") }
+            }
             if (ws.draftPoly != null) Button(onClick = { ws.finishPolygon() }) { Text("Terminer le polygone") }
             if (ws.hasPdf) {
                 Sep()

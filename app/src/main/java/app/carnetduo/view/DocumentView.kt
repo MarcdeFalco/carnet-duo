@@ -23,6 +23,8 @@ import app.carnetduo.data.NOTE_ASPECT
 import app.carnetduo.data.NoteImage
 import app.carnetduo.data.PAGE_W
 import app.carnetduo.data.Pen
+import app.carnetduo.data.GEdge
+import app.carnetduo.data.GNode
 import app.carnetduo.data.Shape
 import app.carnetduo.data.ShapeKind
 import kotlin.math.abs
@@ -195,6 +197,9 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
     }
     private val handle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE0703A.toInt() }
     private val handleRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() }
+    private val multiply = Paint().apply { blendMode = android.graphics.BlendMode.MULTIPLY }
+    private val rotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF2457C5.toInt() }
+    private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF23304A.toInt() }
     private val badgeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE0703A.toInt() }
     private val badgeText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textSize = 26f }
     private val numText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF6F7685.toInt(); textSize = 24f; textAlign = Paint.Align.RIGHT }
@@ -233,6 +238,7 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
             if (bmp != null) c.drawBitmap(bmp, null, r, bmpPaint) else c.drawRect(r, white)
             pdf.request(i, r.width().toInt()) { invalidate() }
             drawStrokes(c, i, r, ws.nb.annots(i))
+            if (holdShape != null && strokePage == i) drawShape(c, holdShape!!, pageMatrix(i), 0xFFE0703A.toInt())
         }
 
         private fun drawNotePage(c: Canvas, i: Int, r: RectF) {
@@ -268,11 +274,25 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                 }
             }
             ws.selectedShape?.let { (pg, sh) ->
-                if (pg == i) for (h in handles(sh)) {
-                    val q = floatArrayOf(h[0], h[1]); m.mapPoints(q)
-                    c.drawCircle(q[0], q[1], 15f, handleRing); c.drawCircle(q[0], q[1], 11f, handle)
+                if (pg == i) {
+                    val b = selBox(sh); val sb = RectF(b); m.mapRect(sb)
+                    c.drawRect(sb, selPaint)
+                    val rh = rotHandle(b).also { m.mapPoints(it) }
+                    c.drawLine(sb.centerX(), sb.top, rh[0], rh[1], selPaint)
+                    c.drawCircle(rh[0], rh[1], 17f, handleRing); c.drawCircle(rh[0], rh[1], 13f, rotPaint)
+                    for (q in boxCorners(b)) { m.mapPoints(q); c.drawRect(q[0] - 11f, q[1] - 11f, q[0] + 11f, q[1] + 11f, handleRing); c.drawRect(q[0] - 8f, q[1] - 8f, q[0] + 8f, q[1] + 8f, boxPaint) }
+                    for (h in handles(sh)) {
+                        val q = floatArrayOf(h[0], h[1]); m.mapPoints(q)
+                        c.drawCircle(q[0], q[1], 15f, handleRing); c.drawCircle(q[0], q[1], 11f, handle)
+                    }
                 }
             }
+            drawGraph(
+                c, page, m, { st, mm -> ws.drawInk(c, st, mm) },
+                ws.selNode?.takeIf { it.first == i }?.second,
+                ws.selEdge?.takeIf { it.first == i }?.second,
+                if (strokePage == i && gAct == GAct.EDGE) gDraft?.let { d -> gNode?.let { it to d } } else null,
+            )
             c.restore()
         }
 
@@ -281,14 +301,28 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
             val m = pageMatrix(i)
             c.save()
             c.clipRect(r)
-            for (it in list) if (it.pen == Pen.HIGHLIGHTER) ws.drawInk(c, it.stroke, m)
+            // Surligneur en mode « produit » : le texte dessous reste net et noir
+            if (list.any { it.pen == Pen.HIGHLIGHTER }) {
+                c.saveLayer(r, multiply)
+                for (it in list) if (it.pen == Pen.HIGHLIGHTER) ws.drawInk(c, it.stroke, m)
+                c.restore()
+            }
             for (it in list) if (it.pen == Pen.PEN) ws.drawInk(c, it.stroke, m)
             c.restore()
         }
     }
 
     // ================================================================ entrées
-    private enum class Mode { INK, ERASE, SNIP, MOVE, RESIZE, SHAPE_NEW, SHAPE_MOVE, SHAPE_HANDLE }
+    private enum class Mode { INK, ERASE, SNIP, MOVE, RESIZE, SHAPE_NEW, SHAPE_MOVE, SHAPE_HANDLE, SHAPE_SCALE, SHAPE_ROTATE, GRAPH }
+    private var pivot = floatArrayOf(0f, 0f)
+    private var startMeasure = 0f
+
+    /** Cadre de sélection d'une forme, un peu agrandi. */
+    private fun selBox(sh: Shape): RectF { val b = bounds(sh); val pad = 18f / scale(); b.inset(-pad, -pad); return b }
+    private fun rotHandle(b: RectF) = floatArrayOf(b.centerX(), b.top - 48f / scale())
+    private fun boxCorners(b: RectF) = listOf(
+        floatArrayOf(b.left, b.top), floatArrayOf(b.right, b.top), floatArrayOf(b.right, b.bottom), floatArrayOf(b.left, b.bottom),
+    )
     private var newShape: Shape? = null
     private var holdShape: Shape? = null
     private var editShape: Shape? = null
@@ -297,8 +331,10 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
     private val erasedShapes = ArrayList<Pair<Shape, Int>>()
     private var holdAnchor = floatArrayOf(0f, 0f)
     private val holdCheck = Runnable {
-        if (mode == Mode.INK && !isPdf && strokePen == Pen.PEN && holdShape == null && ws.recognizeShapes) {
-            holdShape = recognize(poly.toFloatArray(), ws.shapeColor(), ws.shapeWidth())
+        if (mode == Mode.INK && holdShape == null && ws.recognizeShapes) {
+            holdShape = if (strokePen == Pen.HIGHLIGHTER)
+                recognize(poly.toFloatArray(), ws.shapeColor(), ws.shapeWidth())?.takeIf { it.kind == ShapeKind.LINE }?.also { snapLine(it) }
+            else if (!isPdf) recognize(poly.toFloatArray(), ws.shapeColor(), ws.shapeWidth()) else null
             if (holdShape != null) { performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); invalidatePages() }
         }
     }
@@ -316,6 +352,22 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
             if (hi != null && hypot(hs[hi][0] - p[0], hs[hi][1] - p[1]) < tol()) {
                 mode = Mode.SHAPE_HANDLE; editShape = sel.second; editHandle = hi
                 editBefore = sel.second.copyPts(); moveStart = p
+                return true
+            }
+            val b = selBox(sel.second)
+            val rh = rotHandle(b)
+            if (hypot(rh[0] - p[0], rh[1] - p[1]) < tol()) {
+                mode = Mode.SHAPE_ROTATE; editShape = sel.second; editBefore = sel.second.copyPts()
+                pivot = floatArrayOf(b.centerX(), b.centerY())
+                startMeasure = kotlin.math.atan2(p[1] - pivot[1], p[0] - pivot[0])
+                return true
+            }
+            val cs = boxCorners(b)
+            val ci = cs.indices.firstOrNull { hypot(cs[it][0] - p[0], cs[it][1] - p[1]) < tol() }
+            if (ci != null) {
+                mode = Mode.SHAPE_SCALE; editShape = sel.second; editBefore = sel.second.copyPts()
+                pivot = cs[(ci + 2) % 4]
+                startMeasure = max(1f, hypot(p[0] - pivot[0], p[1] - pivot[1]))
                 return true
             }
         }
@@ -395,9 +447,17 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                 strokeId = inProgress.startStroke(ev, stylusId, ws.brushFor(strokePen), toWorld, Matrix())
                 poly.clear(); poly.add(p[0]); poly.add(p[1])
                 holdAnchor = p; holdShape = null
-                if (!isPdf && strokePen == Pen.PEN) postDelayed(holdCheck, 700)
+                if (canRecognize()) postDelayed(holdCheck, 700)
             }
-            Tool.ERASER -> { mode = Mode.ERASE; erased.clear(); erasedShapes.clear(); eraseAt(page, p[0], p[1]) }
+            Tool.ERASER -> {
+                mode = Mode.ERASE; erased.clear(); erasedShapes.clear()
+                gBefore = if (!isPdf) ws.nb.pages[page].graphSnapshot() else null; gErased = false
+                eraseAt(page, p[0], p[1])
+            }
+            Tool.GRAPH -> {
+                if (isPdf) { ws.message = "Les diagrammes se dessinent dans les notes."; stylusId = -1; return }
+                graphDown(page, p)
+            }
             Tool.SHAPE -> {
                 if (isPdf) { ws.message = "Les formes se dessinent dans les notes."; stylusId = -1; return }
                 if (ws.draftPoly == null && grabShape(page, p)) return
@@ -449,11 +509,11 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                     val p = toPage(strokePage, x, y)
                     val n = poly.size
                     if (hypot(p[0] - poly[n - 2], p[1] - poly[n - 1]) > 2f) { poly.add(p[0]); poly.add(p[1]) }
-                    if (hypot(p[0] - holdAnchor[0], p[1] - holdAnchor[1]) > 6f / scale() + 3f) {
+                    if (hypot(p[0] - holdAnchor[0], p[1] - holdAnchor[1]) > 14f / scale() + 4f) {
                         holdAnchor = p
                         removeCallbacks(holdCheck)
                         if (holdShape != null) { holdShape = null; invalidatePages() }
-                        if (!isPdf && strokePen == Pen.PEN) postDelayed(holdCheck, 700)
+                        if (canRecognize()) postDelayed(holdCheck, 700)
                     }
                 }
             }
@@ -479,6 +539,24 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                 translate(sh, p[0] - moveStart[0], p[1] - moveStart[1])
                 invalidatePages()
             }
+            Mode.SHAPE_SCALE -> {
+                val sh = editShape ?: return
+                val p = toPage(strokePage, ev.getX(idx), ev.getY(idx))
+                val k = max(0.05f, hypot(p[0] - pivot[0], p[1] - pivot[1]) / startMeasure)
+                scaleFrom(sh, editBefore, pivot[0], pivot[1], k)
+                invalidatePages()
+            }
+            Mode.SHAPE_ROTATE -> {
+                val sh = editShape ?: return
+                val p = toPage(strokePage, ev.getX(idx), ev.getY(idx))
+                var a = kotlin.math.atan2(p[1] - pivot[1], p[0] - pivot[0]) - startMeasure
+                val step = (Math.PI / 12).toFloat()   // aimantation tous les 15°
+                val snapped = kotlin.math.round(a / step) * step
+                if (abs(a - snapped) < 0.07f) a = snapped
+                rotateFrom(sh, editBefore, pivot[0], pivot[1], a)
+                invalidatePages()
+            }
+            Mode.GRAPH -> graphMove(toPage(strokePage, ev.getX(idx), ev.getY(idx)))
             Mode.SHAPE_HANDLE -> {
                 val sh = editShape ?: return
                 val p = toPage(strokePage, ev.getX(idx), ev.getY(idx))
@@ -510,7 +588,10 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                 val hs = holdShape
                 holdShape = null
                 if (cancel) inProgress.cancelStroke(id, ev)
-                else if (hs != null) {
+                else if (hs != null && strokePen == Pen.HIGHLIGHTER) {
+                    inProgress.cancelStroke(id, ev)
+                    straightHighlight(strokePage, hs)
+                } else if (hs != null) {
                     inProgress.cancelStroke(id, ev)
                     ws.addShape(strokePage, hs)
                 } else {
@@ -521,6 +602,7 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
             Mode.ERASE -> {
                 ws.removeStrokes(isPdf, strokePage, ArrayList(erased))
                 if (!isPdf) ws.removeShapes(strokePage, ArrayList(erasedShapes))
+                if (gErased) gBefore?.let { ws.graphChanged(strokePage, it) }
             }
             Mode.SHAPE_NEW -> {
                 val sh = newShape
@@ -530,7 +612,8 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
                     if (hypot(a[0] - b[0], a[1] - b[1]) > 8f) { sh.normalize(); ws.addShape(strokePage, sh); ws.selectShape(strokePage to sh) }
                 }
             }
-            Mode.SHAPE_MOVE, Mode.SHAPE_HANDLE -> editShape?.let { ws.shapeEdited(it, editBefore) }
+            Mode.SHAPE_MOVE, Mode.SHAPE_HANDLE, Mode.SHAPE_SCALE, Mode.SHAPE_ROTATE -> editShape?.let { ws.shapeEdited(it, editBefore) }
+            Mode.GRAPH -> graphUp(if (cancel) null else ev.findPointerIndex(stylusId).takeIf { it >= 0 }?.let { toPage(strokePage, ev.getX(it), ev.getY(it)) })
             Mode.SNIP -> if (!cancel) {
                 val idx = ev.findPointerIndex(stylusId)
                 if (idx >= 0) snip1 = toPage(strokePage, ev.getX(idx), ev.getY(idx))
@@ -560,6 +643,22 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
             if (list[i].hit(x, y, 12f)) { erased.add(list[i] to i); list.removeAt(i); changed = true }
         }
         if (!isPdf) {
+            val pg = ws.nb.pages[page]
+            for (n in pg.nodes) {
+                val rm = n.label.filter { it.ink.hit(x - (n.x - it.ox), y - (n.y - it.oy), 12f) }
+                if (rm.isNotEmpty()) { n.label.removeAll(rm); gErased = true; changed = true }
+            }
+            val hitEdges = pg.edges.filter { e ->
+                val a = pg.node(e.from); val b = pg.node(e.to)
+                a != null && b != null && distToEdge(edgeGeom(e, a, b), x, y) < 10f
+            }
+            if (hitEdges.isNotEmpty()) { pg.edges.removeAll(hitEdges); gErased = true; changed = true }
+            val hitNodes = pg.nodes.filter { abs(hypot(it.x - x, it.y - y) - it.r) < 8f }
+            if (hitNodes.isNotEmpty()) {
+                val ids = hitNodes.map { it.id }.toSet()
+                pg.nodes.removeAll(hitNodes); pg.edges.removeAll { it.from in ids || it.to in ids }
+                gErased = true; changed = true
+            }
             val shapes = ws.nb.pages[page].shapes
             for (i in shapes.indices.reversed()) {
                 if (distToOutline(shapes[i], x, y) < 12f + shapes[i].width / 2) {
@@ -670,5 +769,158 @@ class DocumentView(context: Context, private val ws: Workspace, val isPdf: Boole
         val p = toPage(page, x, y)
         val img = ws.nb.pages[page].images.lastOrNull { it.contains(p[0], p[1]) } ?: return
         ws.followLink(img)
+    }
+
+    // ================================================================ diagrammes
+    private enum class GAct { NONE, NEW_NODE, MOVE_NODE, EDGE, BEND }
+    private var gAct = GAct.NONE
+    private var gBefore: Pair<List<GNode>, List<GEdge>>? = null
+    private var gErased = false
+    private var gNode: GNode? = null
+    private var gEdge: GEdge? = null
+    private var gP0 = floatArrayOf(0f, 0f)
+    private var gNodeStart = floatArrayOf(0f, 0f)
+    private var gDraft: FloatArray? = null
+    private var gFar = 0f
+    private var gFarAngle = 0f
+
+    private fun nodeAt(pg: app.carnetduo.data.NotePage, x: Float, y: Float) =
+        pg.nodes.lastOrNull { hypot(it.x - x, it.y - y) <= it.r + 8f }
+
+    private fun graphDown(page: Int, p: FloatArray) {
+        mode = Mode.GRAPH
+        val pg = ws.nb.pages[page]
+        gBefore = pg.graphSnapshot(); gP0 = p; gDraft = null; gFar = 0f; gNode = null; gEdge = null
+        // Poignée de courbure de l'arête sélectionnée
+        val se = ws.selectedEdge()
+        if (se != null && ws.selEdge?.first == page) {
+            val a = pg.node(se.from); val b = pg.node(se.to)
+            if (a != null && b != null) {
+                val h = edgeGeom(se, a, b).handle
+                if (hypot(h[0] - p[0], h[1] - p[1]) < tol()) { gAct = GAct.BEND; gEdge = se; return }
+            }
+        }
+        val n = nodeAt(pg, p[0], p[1])
+        if (n != null) {
+            gNode = n; gNodeStart = floatArrayOf(n.x, n.y)
+            gAct = if (ws.selNode?.second == n.id) GAct.MOVE_NODE else GAct.EDGE
+            return
+        }
+        val e = pg.edges.lastOrNull { ed ->
+            val a = pg.node(ed.from); val b = pg.node(ed.to)
+            a != null && b != null && distToEdge(edgeGeom(ed, a, b), p[0], p[1]) < tol() * 0.6f
+        }
+        if (e != null) {
+            ws.selNode = null; ws.selEdge = page to e.id
+            gAct = GAct.NONE; invalidatePages(); return
+        }
+        gAct = GAct.NEW_NODE
+    }
+
+    private fun graphMove(p: FloatArray) {
+        when (gAct) {
+            GAct.MOVE_NODE -> gNode?.let { it.x = gNodeStart[0] + p[0] - gP0[0]; it.y = gNodeStart[1] + p[1] - gP0[1] }
+            GAct.EDGE -> {
+                gDraft = p
+                gNode?.let { n ->
+                    val d = hypot(p[0] - n.x, p[1] - n.y)
+                    if (d > gFar) { gFar = d; gFarAngle = kotlin.math.atan2(p[1] - n.y, p[0] - n.x) }
+                }
+            }
+            GAct.BEND -> {
+                val e = gEdge ?: return
+                val pg = ws.nb.pages[strokePage]
+                val a = pg.node(e.from) ?: return; val b = pg.node(e.to) ?: return
+                if (a.id == b.id) e.loopAngle = kotlin.math.atan2(p[1] - a.y, p[0] - a.x)
+                else {
+                    val dx = b.x - a.x; val dy = b.y - a.y
+                    val len = max(1f, hypot(dx, dy))
+                    val nx = -dy / len; val ny = dx / len
+                    e.bend = (p[0] - (a.x + b.x) / 2) * nx + (p[1] - (a.y + b.y) / 2) * ny
+                }
+            }
+            else -> {}
+        }
+        invalidatePages()
+    }
+
+    private fun addEdge(page: Int, a: GNode, b: GNode) {
+        val pg = ws.nb.pages[page]
+        if (pg.edges.any { it.from == a.id && it.to == b.id }) return
+        val directed = ws.graphKind.directed
+        val e = GEdge(java.util.UUID.randomUUID().toString().take(8), a.id, b.id, directed)
+        if (a.id != b.id) {
+            val rev = pg.edges.firstOrNull { it.from == b.id && it.to == a.id }
+            if (rev != null && directed) { if (rev.bend == 0f) rev.bend = 28f; e.bend = 28f }
+        } else e.loopAngle = gFarAngle
+        pg.edges.add(e)
+    }
+
+    private fun graphUp(p: FloatArray?) {
+        val page = strokePage
+        val pg = ws.nb.pages[page]
+        val before = gBefore ?: pg.graphSnapshot()
+        when (gAct) {
+            GAct.MOVE_NODE -> gNode?.let { if (it.x != gNodeStart[0] || it.y != gNodeStart[1]) ws.graphChanged(page, before) }
+            GAct.BEND -> ws.graphChanged(page, before)
+            GAct.EDGE -> {
+                val n = gNode
+                if (n != null && p != null) {
+                    val target = nodeAt(pg, p[0], p[1])
+                    when {
+                        target === n && gFar > n.r * 1.6f -> { addEdge(page, n, n); ws.graphChanged(page, before) }
+                        target === n -> { ws.selEdge = null; ws.selNode = page to n.id }
+                        target != null -> { addEdge(page, n, target); ws.graphChanged(page, before) }
+                        hypot(p[0] - n.x, p[1] - n.y) > n.r * 1.8f -> {
+                            val nn = GNode(java.util.UUID.randomUUID().toString().take(8), p[0], p[1], n.r)
+                            pg.nodes.add(nn)
+                            addEdge(page, n, nn)
+                            ws.graphChanged(page, before)
+                        }
+                    }
+                }
+            }
+            GAct.NEW_NODE -> {
+                if (p != null && hypot(p[0] - gP0[0], p[1] - gP0[1]) < 15f) {
+                    if (ws.selNode != null || ws.selEdge != null) { ws.selNode = null; ws.selEdge = null }
+                    else {
+                        pg.nodes.add(GNode(java.util.UUID.randomUUID().toString().take(8), p[0], p[1], NODE_R))
+                        ws.graphChanged(page, before)
+                    }
+                }
+            }
+            GAct.NONE -> {}
+        }
+        gAct = GAct.NONE; gDraft = null; gNode = null; gEdge = null
+        invalidatePages()
+    }
+
+    // ================================================================ surligneur droit
+    private fun canRecognize() = strokePen == Pen.HIGHLIGHTER || (!isPdf && strokePen == Pen.PEN)
+
+    /** Aligne un segment presque horizontal (ou vertical) pour un surlignage net. */
+    private fun snapLine(sh: Shape) {
+        val (a, b) = sh.pts
+        val ang = Math.toDegrees(kotlin.math.atan2((b[1] - a[1]).toDouble(), (b[0] - a[0]).toDouble())).let { abs(it) }
+        if (ang < 6 || ang > 174) { val y = (a[1] + b[1]) / 2; a[1] = y; b[1] = y }
+        else if (abs(ang - 90) < 6) { val x = (a[0] + b[0]) / 2; a[0] = x; b[0] = x }
+    }
+
+    private fun straightHighlight(page: Int, sh: Shape) {
+        val (a, b) = sh.pts
+        val len = hypot(b[0] - a[0], b[1] - a[1])
+        val n = max(2, (len / 6f).toInt())
+        val batch = androidx.ink.strokes.MutableStrokeInputBatch()
+        for (k in 0..n) {
+            val t = k / n.toFloat()
+            batch.add(
+                type = androidx.ink.brush.InputToolType.STYLUS,
+                x = a[0] + (b[0] - a[0]) * t,
+                y = a[1] + (b[1] - a[1]) * t,
+                elapsedTimeMillis = (k * 8).toLong(),
+            )
+        }
+        val stroke = Stroke(ws.brushFor(Pen.HIGHLIGHTER), batch)
+        ws.addStroke(isPdf, page, InkItem(Pen.HIGHLIGHTER, stroke, floatArrayOf(a[0], a[1], b[0], b[1])))
     }
 }

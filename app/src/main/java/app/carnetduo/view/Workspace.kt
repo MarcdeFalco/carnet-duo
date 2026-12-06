@@ -26,6 +26,9 @@ import app.carnetduo.data.Notebook
 import app.carnetduo.data.PAGE_W
 import app.carnetduo.data.Paper
 import app.carnetduo.data.Pen
+import app.carnetduo.data.Anchored
+import app.carnetduo.data.GEdge
+import app.carnetduo.data.GNode
 import app.carnetduo.data.Shape
 import app.carnetduo.data.ShapeKind
 import app.carnetduo.data.Store
@@ -33,10 +36,10 @@ import app.carnetduo.data.makeBrush
 import java.util.UUID
 import java.util.concurrent.Executors
 
-enum class Tool { PEN, HIGHLIGHTER, SHAPE, ERASER, SNIP, SELECT }
+enum class Tool { PEN, HIGHLIGHTER, SHAPE, GRAPH, ERASER, SNIP, SELECT }
 
 val PEN_COLORS = intArrayOf(0xFF1B1F3B.toInt(), 0xFF2457C5.toInt(), 0xFFC62F2F.toInt(), 0xFF1D8A4C.toInt(), 0xFF8A3FC4.toInt())
-val HL_COLORS = intArrayOf(0x80FFE14D.toInt(), 0x807EE08A.toInt(), 0x807CC8FF.toInt(), 0x80FF9CCF.toInt(), 0x80FFB35C.toInt())
+val HL_COLORS = intArrayOf(0x55FFD400.toInt(), 0x5532D74B.toInt(), 0x5530A8FF.toInt(), 0x55FF4FA3.toInt(), 0x55FF8A00.toInt())
 val PEN_SIZES = floatArrayOf(1.4f, 2.2f, 3.2f, 4.5f, 6.5f, 9f, 13f)
 val HL_SIZES = floatArrayOf(8f, 12f, 16f, 22f, 30f, 40f, 52f)
 
@@ -53,6 +56,9 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
     var pdfPageMode by mutableStateOf(nb.meta.pdfPageMode)
     var pdfPage by mutableIntStateOf(0)
     var recognizeShapes by mutableStateOf(true)
+    var graphKind by mutableStateOf(GraphKind.GRAPH)
+    var selNode by mutableStateOf<Pair<Int, String>?>(null)
+    var selEdge by mutableStateOf<Pair<Int, String>?>(null)
 
     fun setPdfPageModeOn(on: Boolean) {
         val keep = pdfView.centerPage()
@@ -129,6 +135,8 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
         tool = t
         if (t != Tool.SELECT) select(null)
         if (t != Tool.SELECT && t != Tool.SHAPE) selectShape(null)
+        if (t != Tool.GRAPH && t != Tool.SELECT) { selNode = null; selEdge = null }
+        if (t == Tool.GRAPH) message = "Touche pour créer un nœud, glisse d'un nœud à un autre pour une arête (ou vers le vide pour un nouveau nœud). Écris les noms au stylo dans les nœuds."
         if (t == Tool.SNIP) message = "Encadre au stylet une zone du PDF : elle sera copiée dans tes notes avec un lien vers la page."
     }
 
@@ -231,6 +239,7 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
         if (isPdf) nb.annots(page) else nb.pages[page].strokes
 
     fun addStroke(isPdf: Boolean, page: Int, item: InkItem) {
+        if (!isPdf && item.pen == Pen.PEN && tryAttachLabel(page, item)) return
         val list = strokesOf(isPdf, page)
         list.add(item)
         push(Act(undo = { list.remove(item) }, redo = { list.add(item) }))
@@ -364,6 +373,67 @@ class Workspace(val context: Context, val store: Store, val nb: Notebook) {
         p.strokes.filter { it.pen == Pen.HIGHLIGHTER }.forEach { drawInk(c, it.stroke, m) }
         p.strokes.filter { it.pen == Pen.PEN }.forEach { drawInk(c, it.stroke, m) }
         p.shapes.forEach { drawShape(c, it, m) }
+        drawGraph(c, p, m, { st, mm -> drawInk(c, st, mm) })
+    }
+
+    // ------------------------------------------------------------ diagrammes (graphe, arbre, automate)
+    fun graphChanged(page: Int, before: Pair<List<GNode>, List<GEdge>>) {
+        val pg = nb.pages[page]
+        val after = pg.graphSnapshot()
+        push(Act(undo = { pg.restoreGraph(before) }, redo = { pg.restoreGraph(after) }))
+        if (page == nb.pages.lastIndex && pg.nodes.isNotEmpty()) addNotePage()
+        notesView.invalidatePages()
+    }
+
+    private inline fun editGraph(page: Int, f: (NotePage) -> Unit) {
+        val pg = nb.pages[page]
+        val before = pg.graphSnapshot()
+        f(pg)
+        graphChanged(page, before)
+    }
+
+    fun selectedNode(): GNode? = selNode?.let { (p, id) -> nb.pages.getOrNull(p)?.node(id) }
+    fun selectedEdge(): GEdge? = selEdge?.let { (p, id) -> nb.pages.getOrNull(p)?.edges?.firstOrNull { it.id == id } }
+    var graphTick by mutableIntStateOf(0)
+        private set
+    private fun bump() { graphTick++ }
+
+    fun toggleInitial() { val (p, _) = selNode ?: return; editGraph(p) { selectedNode()?.let { it.initial = !it.initial } }; bump() }
+    fun toggleFinal() { val (p, _) = selNode ?: return; editGraph(p) { selectedNode()?.let { it.final = !it.final } }; bump() }
+    fun resizeNode(k: Float) { val (p, _) = selNode ?: return; editGraph(p) { selectedNode()?.let { it.r = (it.r * k).coerceIn(18f, 120f) } } }
+    fun toggleDirected() { val (p, _) = selEdge ?: return; editGraph(p) { selectedEdge()?.let { it.directed = !it.directed } }; bump() }
+    fun layoutSelectedTree() {
+        val (p, id) = selNode ?: return
+        editGraph(p) { pg -> layoutTree(pg, treeRoot(pg, id)) }
+    }
+    fun deleteGraphSelection() {
+        selNode?.let { (p, id) -> editGraph(p) { pg -> pg.nodes.removeAll { it.id == id }; pg.edges.removeAll { it.from == id || it.to == id } }; selNode = null; return }
+        selEdge?.let { (p, id) -> editGraph(p) { pg -> pg.edges.removeAll { it.id == id } }; selEdge = null }
+    }
+
+    /** Rattache un trait écrit dans un nœud (ou près d'une étiquette d'arête) ; renvoie true si rattaché. */
+    fun tryAttachLabel(page: Int, item: InkItem): Boolean {
+        val pg = nb.pages[page]
+        if (pg.nodes.isEmpty() || item.poly.size < 2) return false
+        var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+        var i = 0
+        while (i + 1 < item.poly.size) { minX = minOf(minX, item.poly[i]); maxX = maxOf(maxX, item.poly[i]); minY = minOf(minY, item.poly[i + 1]); maxY = maxOf(maxY, item.poly[i + 1]); i += 2 }
+        val cx = (minX + maxX) / 2; val cy = (minY + maxY) / 2
+        val size = maxOf(maxX - minX, maxY - minY)
+        val node = pg.nodes.lastOrNull { kotlin.math.hypot(it.x - cx, it.y - cy) < it.r * 1.1f && size < it.r * 3f }
+        if (node != null) {
+            editGraph(page) { node.label.add(Anchored(item, node.x, node.y)) }
+            return true
+        }
+        for (e in pg.edges) {
+            val a = pg.node(e.from) ?: continue; val b = pg.node(e.to) ?: continue
+            val lp = edgeGeom(e, a, b).labelPt
+            if (kotlin.math.hypot(lp[0] - cx, lp[1] - cy) < 50f && size < 160f) {
+                editGraph(page) { e.label.add(Anchored(item, lp[0], lp[1])) }
+                return true
+            }
+        }
+        return false
     }
 
     // ------------------------------------------------------------ sauvegarde

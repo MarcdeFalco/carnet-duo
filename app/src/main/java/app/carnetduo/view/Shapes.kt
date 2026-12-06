@@ -25,6 +25,10 @@ private val shapePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 fun drawShape(c: Canvas, s: Shape, m: Matrix, colorOverride: Int? = null) {
     c.save()
     c.concat(m)
+    if (s.rot != 0f && (s.kind == ShapeKind.RECT || s.kind == ShapeKind.ELLIPSE)) {
+        val r = rectOf(s)
+        c.rotate(Math.toDegrees(s.rot.toDouble()).toFloat(), r.centerX(), r.centerY())
+    }
     shapePaint.color = colorOverride ?: s.color
     shapePaint.strokeWidth = s.width
     shapePaint.pathEffect = if (s.dashed) DashPathEffect(floatArrayOf(s.width * 3f + 6f, s.width * 2.5f + 6f), 0f) else null
@@ -100,22 +104,57 @@ fun handles(s: Shape): List<FloatArray> = when (s.kind) {
     ShapeKind.RECT, ShapeKind.ELLIPSE -> {
         val r = rectOf(s)
         listOf(floatArrayOf(r.left, r.top), floatArrayOf(r.right, r.top), floatArrayOf(r.right, r.bottom), floatArrayOf(r.left, r.bottom))
+            .map { rotAround(it, r.centerX(), r.centerY(), s.rot) }
     }
     else -> s.pts
+}
+
+fun rotAround(p: FloatArray, cx: Float, cy: Float, a: Float): FloatArray {
+    if (a == 0f) return p.copyOf()
+    val c = cos(a); val sn = sin(a)
+    val dx = p[0] - cx; val dy = p[1] - cy
+    return floatArrayOf(cx + dx * c - dy * sn, cy + dx * sn + dy * c)
+}
+
+/** Cadre englobant (coordonnées de page) de la forme. */
+fun bounds(s: Shape): RectF {
+    val pts = if (s.kind == ShapeKind.RECT || s.kind == ShapeKind.ELLIPSE) handles(s) else s.pts
+    val r = RectF(pts[0][0], pts[0][1], pts[0][0], pts[0][1])
+    for (p in pts) r.union(p[0], p[1])
+    return r
+}
+
+/** Agrandissement proportionnel depuis l'état [snap], de facteur [k] autour de [ax], [ay]. */
+fun scaleFrom(s: Shape, snap: List<FloatArray>, ax: Float, ay: Float, k: Float) {
+    s.setPts(snap)
+    for (p in s.pts) { p[0] = ax + (p[0] - ax) * k; p[1] = ay + (p[1] - ay) * k }
+}
+
+/** Rotation de [a] radians autour de (cx, cy) depuis l'état [snap]. */
+fun rotateFrom(s: Shape, snap: List<FloatArray>, cx: Float, cy: Float, a: Float) {
+    s.setPts(snap)
+    if (s.kind == ShapeKind.RECT || s.kind == ShapeKind.ELLIPSE) {
+        val r = rectOf(s)
+        val c = rotAround(floatArrayOf(r.centerX(), r.centerY()), cx, cy, a)
+        val dx = c[0] - r.centerX(); val dy = c[1] - r.centerY()
+        for (p in s.pts) { p[0] += dx; p[1] += dy }
+        s.rot += a
+    } else {
+        for (p in s.pts) { val q = rotAround(p, cx, cy, a); p[0] = q[0]; p[1] = q[1] }
+    }
 }
 
 /** Déplace le point de contrôle [i] en (x, y). */
 fun moveHandle(s: Shape, i: Int, x: Float, y: Float) {
     when (s.kind) {
         ShapeKind.RECT, ShapeKind.ELLIPSE -> {
-            s.normalize()
-            val a = s.pts[0]; val b = s.pts[1]
-            when (i) {
-                0 -> { a[0] = x; a[1] = y }
-                1 -> { b[0] = x; a[1] = y }
-                2 -> { b[0] = x; b[1] = y }
-                3 -> { a[0] = x; b[1] = y }
-            }
+            // Le coin opposé reste fixe ; calcul dans le repère tourné de la forme.
+            val opp = handles(s)[(i + 2) % 4]
+            val cx = (opp[0] + x) / 2; val cy = (opp[1] + y) / 2
+            val d = rotAround(floatArrayOf(x - opp[0], y - opp[1]), 0f, 0f, -s.rot)
+            val hx = abs(d[0]) / 2; val hy = abs(d[1]) / 2
+            s.pts[0][0] = cx - hx; s.pts[0][1] = cy - hy
+            s.pts[1][0] = cx + hx; s.pts[1][1] = cy + hy
         }
         else -> { s.pts[i][0] = x; s.pts[i][1] = y }
     }
@@ -136,7 +175,10 @@ private fun outline(s: Shape): List<FloatArray> = when (s.kind) {
     ShapeKind.RECT -> handles(s) + listOf(handles(s)[0])
     ShapeKind.ELLIPSE -> {
         val r = rectOf(s)
-        (0..48).map { val a = it / 48f * 6.2832f; floatArrayOf(r.centerX() + r.width() / 2 * cos(a), r.centerY() + r.height() / 2 * sin(a)) }
+        (0..48).map {
+            val a = it / 48f * 6.2832f
+            rotAround(floatArrayOf(r.centerX() + r.width() / 2 * cos(a), r.centerY() + r.height() / 2 * sin(a)), r.centerX(), r.centerY(), s.rot)
+        }
     }
     ShapeKind.POLYGON -> if (s.pts.size >= 3) s.pts + listOf(s.pts[0]) else s.pts
     else -> s.pts
@@ -150,7 +192,13 @@ fun distToOutline(s: Shape, x: Float, y: Float): Float {
     return d
 }
 
-private fun inside(s: Shape, x: Float, y: Float): Boolean = when (s.kind) {
+private fun inside(s: Shape, x0: Float, y0: Float): Boolean {
+    val q = if (s.kind == ShapeKind.RECT || s.kind == ShapeKind.ELLIPSE)
+        rectOf(s).let { rotAround(floatArrayOf(x0, y0), it.centerX(), it.centerY(), -s.rot) } else floatArrayOf(x0, y0)
+    return insideLocal(s, q[0], q[1])
+}
+
+private fun insideLocal(s: Shape, x: Float, y: Float): Boolean = when (s.kind) {
     ShapeKind.RECT -> rectOf(s).contains(x, y)
     ShapeKind.ELLIPSE -> {
         val r = rectOf(s)

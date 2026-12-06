@@ -106,8 +106,66 @@ class NotePage(
     val strokes: MutableList<InkItem> = mutableListOf(),
     val images: MutableList<NoteImage> = mutableListOf(),
     val shapes: MutableList<Shape> = mutableListOf(),
+    val nodes: MutableList<GNode> = mutableListOf(),
+    val edges: MutableList<GEdge> = mutableListOf(),
 ) {
-    val isEmpty get() = strokes.isEmpty() && images.isEmpty() && shapes.isEmpty()
+    val isEmpty get() = strokes.isEmpty() && images.isEmpty() && shapes.isEmpty() && nodes.isEmpty()
+    fun node(id: String) = nodes.firstOrNull { it.id == id }
+
+    /** Copie de l'état des diagrammes (pour annuler / rétablir). */
+    fun graphSnapshot(): Pair<List<GNode>, List<GEdge>> = nodes.map { it.copy() } to edges.map { it.copy() }
+    fun restoreGraph(snap: Pair<List<GNode>, List<GEdge>>) {
+        nodes.clear(); nodes.addAll(snap.first.map { it.copy() })
+        edges.clear(); edges.addAll(snap.second.map { it.copy() })
+    }
+}
+
+/** Trait manuscrit rattaché à un nœud ou une arête : (ox, oy) = position de l'ancre au moment du rattachement. */
+class Anchored(val ink: InkItem, val ox: Float, val oy: Float) {
+    fun toJson() = JSONObject().put("ink", ink.toJson()).put("ox", ox.toDouble()).put("oy", oy.toDouble())
+    companion object {
+        fun fromJson(o: JSONObject) = Anchored(InkItem.fromJson(o.getJSONObject("ink")), o.getDouble("ox").toFloat(), o.getDouble("oy").toFloat())
+    }
+}
+
+private fun anchoredArray(l: List<Anchored>) = JSONArray().apply { l.forEach { put(it.toJson()) } }
+private fun anchoredList(a: JSONArray?) = if (a == null) mutableListOf() else MutableList(a.length()) { Anchored.fromJson(a.getJSONObject(it)) }
+
+/** Nœud de graphe, d'arbre ou état d'automate. */
+class GNode(
+    val id: String, var x: Float, var y: Float, var r: Float,
+    var initial: Boolean = false, var final: Boolean = false,
+    val label: MutableList<Anchored> = mutableListOf(),
+    var color: Int = 0xFF1B1F3B.toInt(),
+) {
+    fun copy() = GNode(id, x, y, r, initial, final, label.toMutableList(), color)
+    fun toJson() = JSONObject().put("id", id).put("x", x.toDouble()).put("y", y.toDouble()).put("r", r.toDouble())
+        .put("initial", initial).put("final", final).put("label", anchoredArray(label)).put("color", color)
+    companion object {
+        fun fromJson(o: JSONObject) = GNode(
+            o.getString("id"), o.getDouble("x").toFloat(), o.getDouble("y").toFloat(), o.getDouble("r").toFloat(),
+            o.optBoolean("initial"), o.optBoolean("final"), anchoredList(o.optJSONArray("label")), o.optInt("color", 0xFF1B1F3B.toInt()),
+        )
+    }
+}
+
+/** Arête (orientée ou non) ; bend = courbure, loopAngle = direction d'une boucle. */
+class GEdge(
+    val id: String, val from: String, val to: String, var directed: Boolean,
+    var bend: Float = 0f, var loopAngle: Float = -1.5708f,
+    val label: MutableList<Anchored> = mutableListOf(),
+    var color: Int = 0xFF1B1F3B.toInt(),
+) {
+    fun copy() = GEdge(id, from, to, directed, bend, loopAngle, label.toMutableList(), color)
+    fun toJson() = JSONObject().put("id", id).put("from", from).put("to", to).put("directed", directed)
+        .put("bend", bend.toDouble()).put("loop", loopAngle.toDouble()).put("label", anchoredArray(label)).put("color", color)
+    companion object {
+        fun fromJson(o: JSONObject) = GEdge(
+            o.getString("id"), o.getString("from"), o.getString("to"), o.optBoolean("directed"),
+            o.optDouble("bend", 0.0).toFloat(), o.optDouble("loop", -1.5708).toFloat(), anchoredList(o.optJSONArray("label")),
+            o.optInt("color", 0xFF1B1F3B.toInt()),
+        )
+    }
 }
 
 /** Formes vectorielles modifiables (schémas). */
@@ -122,9 +180,15 @@ class Shape(
     var color: Int,
     var width: Float,
     var dashed: Boolean = false,
+    /** Rotation (radians) autour du centre, pour rectangle et ellipse. */
+    var rot: Float = 0f,
 ) {
-    fun copyPts(): List<FloatArray> = pts.map { it.copyOf() }
-    fun setPts(src: List<FloatArray>) { pts.clear(); src.forEach { pts.add(it.copyOf()) } }
+    /** État géométrique (points + rotation en dernier élément) pour annuler / rétablir. */
+    fun copyPts(): List<FloatArray> = pts.map { it.copyOf() } + listOf(floatArrayOf(rot))
+    fun setPts(src: List<FloatArray>) {
+        pts.clear()
+        src.forEach { if (it.size == 2) pts.add(it.copyOf()) else rot = it[0] }
+    }
 
     /** Pour rectangle/ellipse : pts[0] = coin haut-gauche, pts[1] = coin bas-droit. */
     fun normalize() {
@@ -140,14 +204,14 @@ class Shape(
         val a = JSONArray()
         for (p in pts) { a.put(p[0].toDouble()); a.put(p[1].toDouble()) }
         return JSONObject().put("kind", kind.name).put("pts", a).put("color", color)
-            .put("width", width.toDouble()).put("dashed", dashed)
+            .put("width", width.toDouble()).put("dashed", dashed).put("rot", rot.toDouble())
     }
 
     companion object {
         fun fromJson(o: JSONObject): Shape {
             val a = o.getJSONArray("pts")
             val pts = MutableList(a.length() / 2) { floatArrayOf(a.getDouble(2 * it).toFloat(), a.getDouble(2 * it + 1).toFloat()) }
-            return Shape(ShapeKind.valueOf(o.getString("kind")), pts, o.getInt("color"), o.getDouble("width").toFloat(), o.optBoolean("dashed"))
+            return Shape(ShapeKind.valueOf(o.getString("kind")), pts, o.getInt("color"), o.getDouble("width").toFloat(), o.optBoolean("dashed"), o.optDouble("rot", 0.0).toFloat())
         }
     }
 }
@@ -192,7 +256,9 @@ class Notebook(val meta: NotebookMeta, val pages: MutableList<NotePage>, val pdf
             pa.put(JSONObject().put("paper", p.paper.name)
                 .put("strokes", JSONArray().apply { p.strokes.forEach { put(it.toJson()) } })
                 .put("images", JSONArray().apply { p.images.forEach { put(it.toJson()) } })
-                .put("shapes", JSONArray().apply { p.shapes.forEach { put(it.toJson()) } }))
+                .put("shapes", JSONArray().apply { p.shapes.forEach { put(it.toJson()) } })
+                .put("nodes", JSONArray().apply { p.nodes.forEach { put(it.toJson()) } })
+                .put("edges", JSONArray().apply { p.edges.forEach { put(it.toJson()) } }))
         }
         val an = JSONObject()
         for ((k, v) in pdfAnnots) if (v.isNotEmpty()) an.put(k.toString(), JSONArray().apply { v.forEach { put(it.toJson()) } })
@@ -208,11 +274,15 @@ class Notebook(val meta: NotebookMeta, val pages: MutableList<NotePage>, val pdf
                 val p = pa.getJSONObject(i)
                 val sa = p.getJSONArray("strokes"); val ia = p.getJSONArray("images")
                 val ha = p.optJSONArray("shapes") ?: JSONArray()
+                val na = p.optJSONArray("nodes") ?: JSONArray()
+                val ea = p.optJSONArray("edges") ?: JSONArray()
                 pages += NotePage(
                     Paper.valueOf(p.optString("paper", "GRID")),
                     MutableList(sa.length()) { InkItem.fromJson(sa.getJSONObject(it)) },
                     MutableList(ia.length()) { NoteImage.fromJson(ia.getJSONObject(it)) },
                     MutableList(ha.length()) { Shape.fromJson(ha.getJSONObject(it)) },
+                    MutableList(na.length()) { GNode.fromJson(na.getJSONObject(it)) },
+                    MutableList(ea.length()) { GEdge.fromJson(ea.getJSONObject(it)) },
                 )
             }
             if (pages.isEmpty()) pages += NotePage(meta.paper)
